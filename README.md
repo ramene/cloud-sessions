@@ -259,7 +259,58 @@ cloud-sessions mark session_… --seen 2026-01-01T00:00:00Z # remember the newes
 cloud-sessions mcp                                        # MCP server over stdio
 ```
 
-MCP tools: `cloud_start`, `cloud_send`, `cloud_events`, `cloud_track`, `cloud_untrack`, `cloud_list`, `cloud_routines`. Claude Code asks before it calls a tool that is not pre-approved; do not pre-approve `cloud_start` or `cloud_send`. The server is off by default; copy `claude-mod/cloud-sessions/extras/mcp.json` into your MCP settings to enable it. There is no MCP tool for `collect`, `cast` or `stop`.
+MCP tools: `cloud_start`, `cloud_send`, `cloud_events`, `cloud_track`, `cloud_untrack`, `cloud_list`, `cloud_routines`, `cloud_report`, `cloud_launch` (and `cloud_limit` only with `mcp_spending_tools`). Claude Code asks before it calls a tool that is not pre-approved; do not pre-approve `cloud_start` or `cloud_send`. The server is off by default; copy `claude-mod/cloud-sessions/extras/mcp.json` into your MCP settings to enable it. There is no MCP tool for `collect`, `cast` or `stop`.
+
+## Claude Platform API sessions (from 0.3.0)
+
+One mod, one list, the same verbs: an id that begins with `sesn_` (or a `https://platform.claude.com/…/sessions/sesn_…`
+link) is a Claude Platform API (Managed Agents) session and goes to `https://api.anthropic.com/v1/sessions…`; every other
+id goes where it went before. The table per verb is in [docs/two-roads.md](docs/two-roads.md); the command forms a guard can
+allow by name are in [docs/for-guards.md](docs/for-guards.md).
+
+**The key.** Off until you set it, yourself, at a terminal:
+
+```bash
+chmod 600 ~/.config/anthropic-api-key          # a file of yours that holds the API key; mode 600 (or 400)
+cloud-sessions auth set-api-key-file ~/.config/anthropic-api-key   # asks for a typed yes; refuses without a terminal
+cloud-sessions auth api-key-status             # {"ok":true,"api_key_file":"…","usable":true,…}  (the key is never shown)
+cloud-sessions auth clear-api-key-file         # off again
+```
+
+The key is read from that file at each use and sent only in the `x-api-key` header. It never comes from an argument or
+from the environment, and it is never printed, logged or put in an error. A file that is not yours, or whose mode is not
+600 or 400, is refused with the `chmod`/`chown` that mends it.
+
+**Reading (free).** `list` shows both kinds in one table (API rows: title, state, cost used / limit in dollars, last
+activity, link). `events <sesn_…> [--after <id>]`, `watch <sesn_…>` (ends when the session is idle or terminated and prints
+the report) and the new verb `report <session>` (both kinds: the last agent message whole, the stop reason such as
+`budget_reached`, the VERDICT line, cost and time). MCP: `cloud_list`, `cloud_events`, `cloud_report`.
+
+**Spending or changing (asks the person each time).**
+
+```bash
+cloud-sessions limit sesn_… 40                 # the new TOTAL in dollars; refused at or below what is used, and above limit_ceiling_dollars (default 50)
+cloud-sessions send sesn_… --message -         # one message into an API session
+cloud-sessions launch --name lane-a --source ./work.bundle --commit <40 hex> --repo you/lane-a --task task.md --limit 20
+```
+
+`launch` shows five plain lines (the code and its commit, the PRIVATE repository, the task's first line, the limit, this
+month's spending when the API tells it), asks ONE approval for all of it, makes the repository private if it is missing
+(a public one stops everything), sends only that signed commit to `main` (fast-forward only; an unsigned commit stops
+everything), makes the agent once per repository, then the session with its limit and the task as the first message, and
+prints the link. Each step is kept in the state file, so the same command after a crash finishes the job without doing
+anything twice; the same lane name after a success starts nothing. GitHub is reached only through `github_command`
+(default `github-delegate run --user <github_account> --`); the GitHub token goes from `gh auth token` over a pipe into the
+one request that needs it.
+
+**The approval.** `approve_command` in `<home>/config.json` gets the five lines and a sha256 over all the facts on stdin
+and must exit 0 and print that same sha256; one approval is good for one launch for 10 minutes. Without it, the person
+types yes at a real terminal; without a terminal the action is refused. The MCP tool `cloud_launch` can only ask: it
+takes no yes. `cloud_limit` and `cloud_send` for `sesn_…` ids are offered over MCP only with `"mcp_spending_tools": true`.
+
+`config.json` keys: `api_key_file`, `limit_ceiling_dollars`, `mcp_spending_tools`, `approve_command`, `github_command`,
+`github_account`, `agent_model`, `environment_id`. No real call to the API was made while building this; what is proven
+only against the test server, and which routes are not from the documentation, is listed in docs/two-roads.md.
 
 ## Control room
 

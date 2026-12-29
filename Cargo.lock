@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "cloud-sessions-cli"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "cloud-sessions-core",
  "keyring",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "cloud-sessions-core"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "libc",

@@ -6,7 +6,7 @@
 //! or config file, never from a flag, so a prompt-injected caller cannot widen it. Event text is untrusted
 //! and every output that carries it says so.
 /// The version of this build (a constant; checked against Cargo.toml by a test).
-pub const VERSION: &str = "0.2.5";
+pub const VERSION: &str = "0.3.0";
 
 #[cfg(test)]
 mod version_const {
@@ -520,7 +520,7 @@ fn list(ctx: &Ctx, args: &Args) -> Result<Value> {
     Ok(out)
 }
 
-/// The claude.ai/code part of `list` (unchanged since 0.2.5).
+/// The claude.ai/code part of `list` (unchanged since 0.3.0).
 fn list_code(ctx: &Ctx, args: &Args) -> Result<Value> {
     let st = state::load(&ctx.home);
     let tracked = st.sessions_json();

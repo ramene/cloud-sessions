@@ -12,7 +12,7 @@
 //!
 //! Event text comes from a remote run that may have read hostile content. Nothing here executes it.
 /// The version of this build (a constant; checked against Cargo.toml by a test).
-pub const VERSION: &str = "0.2.5";
+pub const VERSION: &str = "0.3.0";
 
 #[cfg(test)]
 mod version_const {

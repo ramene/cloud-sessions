@@ -3,6 +3,18 @@
 The Cloud sessions mod (`cloud-sessions-core`, the `cloud-sessions` CLI and the Claude Code plugin) is versioned
 together and released on tags named `cloud-sessions-vX.Y.Z`.
 
+## 0.3.0
+
+Lane MOD1: one mod reads both kinds of cloud session, claude.ai/code sessions and Claude Platform API (Managed Agents) sessions (ids `sesn_…`). One list, the same verbs; the id decides the road.
+
+- API key: from a file named by `cloud-sessions auth set-api-key-file <path>` (typed at a terminal, with a typed yes); the file must be the user's with mode 600 or 400, else refused with the fix. Never from an argument or the environment alone; never printed, logged or in an error. `auth api-key-status`, `auth clear-api-key-file`. Off until set.
+- Reading, free: `list` shows API sessions in the same table (cost used / limit in dollars); `events <sesn_…>` with a cursor (pages are read only until the cursor); new verb `report <session>` for both kinds (last message whole, stop reason, VERDICT line, cost, time); `watch <sesn_…>` ends at idle or terminated and prints the report. New MCP tool `cloud_report`.
+- Spending or changing, each approved by the person: `limit <sesn_…> <dollars>` (the TOTAL; refused at or below what is used and above `limit_ceiling_dollars`, default 50), `send` to an API session, and `launch` (signed commit → main of a private GitHub repo through `github_command`, agent once per repo, session, limit, task; resumable after a crash; the same lane name twice starts nothing). The approval is `approve_command` (five lines and a sha256 over all facts; it must print the same sha256; one launch, 10 minutes) or a typed yes at a terminal.
+- MCP: `cloud_launch` asks only (it takes no yes). `cloud_limit` and `cloud_send` for `sesn_…` are offered only with `mcp_spending_tools: true` in the config.
+- Docs: `docs/two-roads.md` (verb by verb, and which API facts are proven only against the fake server), `docs/for-guards.md` (command forms that only read, and those that spend or change). Plugin: `/cloud-report`, `/cloud-launch`, `/cloud-limit`; `/cloud-read`, `/cloud-watch`, `/cloud-send`, `/cloud-list` know `sesn_…`.
+- Unchanged: every 0.2.5 verb answers byte for byte as before (a golden test recorded from 0.2.5). The MCP tool list grows by `cloud_report` and `cloud_launch`.
+- Not checked against the real API (no key was available): see docs/two-roads.md for the routes and fields that are UNVERIFIED.
+
 ## 0.2.5
 
 - s589 (M8ven grade): the seven tools keep their title and the four hints as booleans; the MCP tool-annotations schema of revision 2025-06-18 is the reference; the test checks each tool.

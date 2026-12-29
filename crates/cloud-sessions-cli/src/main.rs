@@ -19,8 +19,13 @@ const USAGE: &str = "usage: cloud-sessions <command>
   list   [--tracked] [--json]                           the account's sessions and routines (after auth use-claude-login),
                                                         else the sessions tracked here, with a hint for the next step;
                                                         --tracked: only the tracked ones; text at a terminal, --json for JSON
+  report <session>                                      last message, stop reason, verdict, cost and time (both kinds)
+  limit  <sesn_…> <dollars>                             change an API session's TOTAL limit (asks the person)
+  launch --name <lane> --source <bundle|repo> --commit <sha> --repo <owner/name> --task <file> --limit <dollars>
+                                                        signed commit → private repo → API session (asks the person once)
   routines [--runs N] [--unofficial]                    the account's routines with their newest N runs each (unofficial)
   auth   set [--file]|clear|status|use-claude-login|revoke-claude-login   manage how events are read (set reads stdin)
+  auth   set-api-key-file <path>|clear-api-key-file|api-key-status          the Claude Platform API key file (sesn_… ids)
   mcp                                                   run as an MCP server over stdio";
 
 fn print(value: &Value) {

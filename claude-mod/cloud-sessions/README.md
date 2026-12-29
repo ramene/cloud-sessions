@@ -23,6 +23,9 @@ That is all. Open the repository you want to work on and use the commands below.
 | `/cloud-allow` | Allow cloud sessions for the current repository (once per repo) | the optional program¹ |
 | `/cloud-start <prompt>` | Start a cloud session for the current repo (costs cloud usage) | the optional program¹ (it needs a terminal that Claude Code's shell lacks) |
 | `/cloud-track <link\|id> [--title t] \| --from-file <path>` | Track sessions started elsewhere (every claude.ai link in a file, deduplicated) | the optional program¹ |
+| `/cloud-report <session>` | The end of a session: last message, stop reason, verdict, cost, time (both kinds) | the optional program¹ |
+| `/cloud-launch …` | Launch a Claude Platform API session from a signed commit, a private repo, a task and a limit (you approve once) | the optional program¹ |
+| `/cloud-limit <sesn_…> <dollars>` | Change an API session's TOTAL limit (you approve) | the optional program¹ |
 | `/cloud-list` | Your account's sessions and routines (after `cloud-sessions auth use-claude-login`), else the tracked ones; each empty state says what to do | the optional program¹ |
 
 ¹ **The optional program** is a small prebuilt `cloud-sessions` binary (about 4 MB, MIT licensed, built from `crates/` in this
@@ -44,6 +47,14 @@ accepted its trust prompt once in that folder (the mod never answers that prompt
 > another program is optional and off by default; see *Standalone reading* in `docs/CLOUD-SESSIONS-MOD.md`.
 
 Optional: `CLOUD_SESSIONS_DAILY_CAP` (default 5 starts a day). More: `docs/CLOUD-SESSIONS-INSTALL.md`; building releases is in `cloud/release/RELEASE.md`.
+
+## Claude Platform API sessions (`sesn_…`)
+
+From 0.3.0 the same verbs also read Claude Platform API (Managed Agents) sessions: the id decides the road. It is off
+until you name a key file yourself, at a terminal: `cloud-sessions auth set-api-key-file <path>` (the file must be
+yours with mode 600 or 400; the key is never printed). Reading (`/cloud-list`, `/cloud-read`, `/cloud-watch`,
+`/cloud-report`) is free. `/cloud-launch`, `/cloud-limit` and sending into an API session ask for your approval each
+time (your `approve_command`, or a typed yes). See `docs/two-roads.md` and `docs/for-guards.md` in the repository.
 
 ## License
 
