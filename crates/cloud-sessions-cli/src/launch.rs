@@ -7,7 +7,8 @@
 //! b. ONE approval of the person for all of it (`approve`); without it nothing leaves the machine;
 //! c. the repository is made private when missing (a public one stops everything) and the one commit goes to `main`,
 //!    fast-forward only; an unsigned commit stops before anything is asked or sent;
-//! d. the agent (once per repository, kept in the state), the session, its total limit, the task as first message;
+//! d. the agent (once per repository, kept in the state; model from `agent_model` in the config, none built in), the
+//!    session with its total limit in the environment `environment_id` from the config, the task as first message;
 //! e. the link is printed and the session remembered. The same lane name again says so and starts nothing.
 //!
 //! GitHub is reached only through `github_command` from the config (default `github-delegate run --user
@@ -22,7 +23,6 @@ use std::process::Command;
 use std::time::Duration;
 
 const GH_TIMEOUT: Duration = Duration::from_secs(300);
-pub const DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 
 fn lane_ok(name: &str) -> bool {
     (1..=40).contains(&name.len())
@@ -101,6 +101,18 @@ fn first_line(text: &str, hide: &[&str]) -> String {
     )
 }
 
+/// The command's own output: github-delegate prints lines of its own ("github-delegate run: a -> b", "… back to
+/// a") on stdout or stderr; they are never taken as output of the command.
+fn own_lines(text: &str) -> String {
+    text.lines()
+        .filter(|l| {
+            let l = l.trim_start();
+            !l.starts_with("github-delegate") && !l.starts_with("...") && !l.starts_with('…')
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `PRIVATE`, `PUBLIC`, `INTERNAL`, or None when the repository does not exist.
 fn visibility(prefix: &[String], repo: &str) -> Result<Option<String>> {
     let ran = gh(
@@ -118,7 +130,11 @@ fn visibility(prefix: &[String], repo: &str) -> Result<Option<String>> {
         &[],
     )?;
     if ran.code == Some(0) {
-        return Ok(Some(ran.stdout.trim().to_ascii_uppercase()));
+        let seen = own_lines(&ran.stdout)
+            .lines()
+            .map(|l| l.trim().to_ascii_uppercase())
+            .find(|l| ["PRIVATE", "PUBLIC", "INTERNAL"].contains(&l.as_str()));
+        return Ok(Some(seen.unwrap_or_else(|| "UNKNOWN".into())));
     }
     if ran.stderr.contains("Could not resolve") || ran.stderr.contains("Not Found") {
         return Ok(None);
@@ -180,6 +196,12 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         ));
     }
 
+    let cfg = config::load(&ctx.home)?;
+    let model = cfg["agent_model"].as_str().filter(|m| !m.is_empty()).map(str::to_string)
+        .ok_or("No agent model is set: put agent_model in the config (for example \"claude-opus-5-5\"); launch has none built in. Nothing was sent.")?;
+    let environment = cfg["environment_id"].as_str().filter(|e| !e.is_empty()).map(str::to_string)
+        .ok_or("No environment is set: put environment_id (env_…) in the config; launch does not make one. Nothing was sent.")?;
+
     // a. The facts, checked locally first: the commit must exist and be signed.
     let source = PathBuf::from(need("source")?);
     let src = source_repo(&ctx.home, &lane, &source)?;
@@ -192,6 +214,14 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         .trim()
         .to_string();
     if signature != "G" && signature != "U" {
+        let ssh = git(&src, &["cat-file", "commit", &commit])
+            .is_ok_and(|c| c.contains("BEGIN SSH SIGNATURE"));
+        let signers = git(&src, &["config", "gpg.ssh.allowedSignersFile"])
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        if ssh && signers.is_empty() {
+            return Err(format!("The commit {commit} has an SSH signature that git cannot check: set `git config --global gpg.ssh.allowedSignersFile <file>` (a file of \"<email> <public key>\" lines you trust), then run launch again. Nothing was sent."));
+        }
         return Err(format!("The commit {commit} has no good signature (git says {signature}); an unsigned commit is not sent. Nothing was sent."));
     }
     let client = road::client(ctx)?;
@@ -286,6 +316,8 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
             &prefix,
             &[
                 "git",
+                "-c",
+                "http.postBuffer=157286400",
                 "-C",
                 &src_text,
                 "push",
@@ -296,37 +328,20 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
             &[],
         )?;
         if ran.code != Some(0) {
-            return Err(format!("The commit could not be sent to main of {repo} (only a fast-forward is allowed; nothing was forced): {}", first_line(&ran.stderr, &[])));
+            return Err(format!("The commit could not be sent to main of {repo} ({}); nothing was forced, and the same launch again goes on from here.", first_line(&own_lines(&ran.stderr), &[]).trim_end_matches('.')));
         }
         rec(&mut st, &lane)["pushed"] = json!(true);
         save(ctx, &st)?;
     }
 
-    // d. Environment and agent (kept), session, limit, task.
-    let cfg = config::load(&ctx.home)?;
-    let environment = match cfg["environment_id"]
-        .as_str()
-        .or(st.get("environment_id").as_str())
-    {
-        Some(id) => id.to_string(),
-        None => {
-            let made = client.create("/v1/environments", &json!({"name": "cloud-sessions", "config": {"type": "cloud", "networking": {"type": "unrestricted"}}}), &[])?;
-            let id = made["id"]
-                .as_str()
-                .ok_or("The API made an environment without an id.")?
-                .to_string();
-            st.put("environment_id", json!(id));
-            save(ctx, &st)?;
-            id
-        }
-    };
+    // d. The agent (kept per repository), the session with its limit, the task.
     let agent = match st.get("agents")[&repo].as_str() {
         Some(id) => id.to_string(),
         None => {
-            let model = cfg["agent_model"].as_str().unwrap_or(DEFAULT_MODEL);
             let made = client.create("/v1/agents", &json!({"name": format!("cloud-sessions {repo}"), "model": model,
                 "system": "You work in the GitHub repository mounted in this session. Do the task in the first message. End your last message with one line that starts with VERDICT: PASS, VERDICT: PARTIAL or VERDICT: FAIL.",
-                "tools": [{"type": "agent_toolset_20260401"}]}), &[])?;
+                "tools": [{"type": "agent_toolset_20260401", "default_config": {"permission_policy": {"type": "always_allow"}},
+                           "configs": [{"name": "web_fetch", "enabled": false}, {"name": "web_search", "enabled": false}]}]}), &[])?;
             let id = made["id"]
                 .as_str()
                 .ok_or("The API made an agent without an id.")?
@@ -342,13 +357,30 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
     {
         Some(id) => id,
         None => {
+            // After an answer that was cut off, the session may exist: adopt the one session of this agent that no
+            // other lane knows (the `agent` field on a listed session is UNVERIFIED); several = stop, none = make it.
             let adopted = if rec(&mut st, &lane)["session_pending"] == true {
-                client
+                let known: Vec<String> = st
+                    .get("launches")
+                    .as_object()
+                    .map(|m| {
+                        m.values()
+                            .filter_map(|l| l["session_id"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mine: Vec<String> = client
                     .list(100)?
                     .0
                     .iter()
-                    .find(|s| s["title"] == lane.as_str())
-                    .and_then(|s| s["id"].as_str().map(str::to_string))
+                    .filter(|s| s["agent"] == agent.as_str() || s["agent"]["id"] == agent.as_str())
+                    .filter_map(|s| s["id"].as_str().map(str::to_string))
+                    .filter(|id| !known.contains(id))
+                    .collect();
+                if mine.len() > 1 {
+                    return Err(format!("An earlier answer was cut off and {} sessions of this agent exist; pick the right one with `cloud-sessions list`. Nothing new was started.", mine.len()));
+                }
+                mine.into_iter().next()
             } else {
                 None
             };
@@ -358,7 +390,13 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
                     rec(&mut st, &lane)["session_pending"] = json!(true);
                     save(ctx, &st)?;
                     let ran = gh(&prefix, &["gh", "auth", "token"], &[])?;
-                    let token = ran.stdout.trim().to_string();
+                    let own = own_lines(&ran.stdout);
+                    let token = own
+                        .lines()
+                        .map(str::trim)
+                        .rfind(|l| !l.is_empty())
+                        .unwrap_or("")
+                        .to_string();
                     if ran.code != Some(0)
                         || token.is_empty()
                         || token.len() > 255
@@ -369,9 +407,22 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
                                 .into(),
                         );
                     }
-                    let body = json!({"agent": agent, "environment_id": environment, "title": lane,
-                        "resources": [{"type": "github_repository", "url": format!("https://github.com/{repo}"), "authorization_token": token, "checkout": {"type": "branch", "name": "main"}}]});
-                    let made = client.create("/v1/sessions", &body, &[&token])?;
+                    let name = repo.split('/').nth(1).unwrap_or("repo");
+                    let body = json!({"agent": agent, "environment_id": environment,
+                        "budget": {"type": "limit", "max_list_cost": {"amount": cents.to_string(), "currency": "USD"}},
+                        "resources": [{"type": "github_repository", "url": format!("https://github.com/{repo}"), "authorization_token": token,
+                                       "mount_path": format!("/workspace/{name}"), "checkout": {"type": "branch", "name": "main"}}]});
+                    let made = match client.create("/v1/sessions", &body, &[&token]) {
+                        Ok(made) => made,
+                        Err(e) => {
+                            // An HTTP status is a clear no: nothing was made. A cut answer keeps the mark for adoption.
+                            if e.contains("(HTTP ") {
+                                rec(&mut st, &lane)["session_pending"] = json!(false);
+                                save(ctx, &st)?;
+                            }
+                            return Err(e);
+                        }
+                    };
                     drop(body);
                     made["id"]
                         .as_str()
@@ -386,11 +437,6 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
             id
         }
     };
-    if rec(&mut st, &lane)["limit_set"] != true {
-        client.set_budget(&session, cents)?;
-        rec(&mut st, &lane)["limit_set"] = json!(true);
-        save(ctx, &st)?;
-    }
     if rec(&mut st, &lane)["task_sent"] != true {
         let already = rec(&mut st, &lane)["task_pending"] == true
             && client

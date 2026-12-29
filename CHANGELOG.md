@@ -13,7 +13,9 @@ Lane MOD1: one mod reads both kinds of cloud session, claude.ai/code sessions an
 - MCP: `cloud_launch` asks only (it takes no yes). `cloud_limit` and `cloud_send` for `sesn_…` are offered only with `mcp_spending_tools: true` in the config.
 - Docs: `docs/two-roads.md` (verb by verb, and which API facts are proven only against the fake server), `docs/for-guards.md` (command forms that only read, and those that spend or change). Plugin: `/cloud-report`, `/cloud-launch`, `/cloud-limit`; `/cloud-read`, `/cloud-watch`, `/cloud-send`, `/cloud-list` know `sesn_…`.
 - Unchanged: every 0.2.5 verb answers byte for byte as before (a golden test recorded from 0.2.5). The MCP tool list grows by `cloud_report` and `cloud_launch`.
-- Not checked against the real API (no key was available): see docs/two-roads.md for the routes and fields that are UNVERIFIED.
+- `launch` uses the request shapes the owner saw on the real API on 2026-12-28; `agent_model` and `environment_id` come from the config (none built in); a push uses `git -c http.postBuffer=157286400` for that command only; github-delegate's own lines are never taken as output.
+- cargo deny: url 2.5.9 and serde_json 1.0.157 (RUSTSEC-2026-0592, -0649, -0650, -0659); chrono (unmaintained, RUSTSEC-2026-0543, no fixed version) is replaced by a small RFC 3339 parser on the standard library; one licence exception for webpki-roots (CDLA-Permissive-2.0, every version; look again 2027-06-30).
+- Not called by this program against the real API (no key was available): see docs/two-roads.md for what is proven only against the fake server and what is still UNVERIFIED.
 
 ## 0.2.5
 

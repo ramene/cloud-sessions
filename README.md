@@ -296,8 +296,9 @@ cloud-sessions launch --name lane-a --source ./work.bundle --commit <40 hex> --r
 
 `launch` shows five plain lines (the code and its commit, the PRIVATE repository, the task's first line, the limit, this
 month's spending when the API tells it), asks ONE approval for all of it, makes the repository private if it is missing
-(a public one stops everything), sends only that signed commit to `main` (fast-forward only; an unsigned commit stops
-everything), makes the agent once per repository, then the session with its limit and the task as the first message, and
+(a public one stops everything), sends only that signed commit to `main` (fast-forward only, with `git -c http.postBuffer=157286400` for that one push;
+an unsigned commit stops everything; an SSH signature needs your `gpg.ssh.allowedSignersFile`), makes the agent once per
+repository (model from `agent_model` in the config, none built in) in the environment `environment_id` from the config, then the session with its limit and the task as the first message, and
 prints the link. Each step is kept in the state file, so the same command after a crash finishes the job without doing
 anything twice; the same lane name after a success starts nothing. GitHub is reached only through `github_command`
 (default `github-delegate run --user <github_account> --`); the GitHub token goes from `gh auth token` over a pipe into the
@@ -309,7 +310,7 @@ types yes at a real terminal; without a terminal the action is refused. The MCP 
 takes no yes. `cloud_limit` and `cloud_send` for `sesn_…` ids are offered over MCP only with `"mcp_spending_tools": true`.
 
 `config.json` keys: `api_key_file`, `limit_ceiling_dollars`, `mcp_spending_tools`, `approve_command`, `github_command`,
-`github_account`, `agent_model`, `environment_id`. No real call to the API was made while building this; what is proven
+`github_account`, `agent_model` and `environment_id` (both required by `launch`). No real call to the API was made while building this; what is proven
 only against the test server, and which routes are not from the documentation, is listed in docs/two-roads.md.
 
 ## Control room

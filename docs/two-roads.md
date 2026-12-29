@@ -20,17 +20,23 @@ link) goes to the Claude Platform API (Managed Agents); everything else goes whe
 
 ## What is proven, and against what
 
-No real call to the Claude Platform API was possible while this was built (no key). Everything on the API road is
-proven only against a fake HTTP server in `crates/cloud-sessions-cli/tests/`. The routes, headers and fields marked
-"documented" below were taken from the API documentation as given; the others were not in it and are UNVERIFIED:
+No call to the Claude Platform API was made by this program while it was built (no key). Its code is proven only
+against a fake HTTP server in `crates/cloud-sessions-cli/tests/`, which answers in the shapes below.
 
-- documented: base `https://api.anthropic.com`; headers `x-api-key`, `anthropic-version: 2023-06-01`,
-  `anthropic-beta: managed-agents-2026-04-01`, `content-type: application/json`; `GET /v1/sessions?limit=N`,
-  `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/events?order=desc` → `{"data":[…]}`; `agent.message` with
-  `content[{type:"text",text}]` and `processed_at`; `session.status_idle` with `stop_reason.type`; session `status`,
-  `usage.list_cost` and `budget.max_list_cost` (cents as a string); `POST /v1/sessions/{id}` with the budget body; the page link.
-- UNVERIFIED: paging (`next_page` in the answer, `page=` in the query); `title`, `created_at`, `updated_at` on a
-  session; `POST /v1/sessions/{id}/events` with `{"events":[{"type":"user.message",…}]}`; `POST /v1/environments`,
-  `POST /v1/agents` (`agent_toolset_20260401`, default model `claude-sonnet-4-5`), `POST /v1/sessions` with
-  `agent`, `environment_id`, `title` and a `github_repository` resource carrying `authorization_token`; the event type
-  `session.status_terminated`.
+- From the API documentation: base `https://api.anthropic.com`; headers `x-api-key`, `anthropic-version: 2023-06-01`,
+  `anthropic-beta: managed-agents-2026-04-01`, `content-type: application/json`; the page link.
+- Seen by the owner against the real API on 2026-12-28 (taken as written; not called by this program):
+  `POST /v1/agents` (model, system, `agent_toolset_20260401` with `always_allow` and web_fetch/web_search off) → `agent_…`;
+  `POST /v1/sessions` (agent, environment_id, budget, a `github_repository` resource with `authorization_token`,
+  `mount_path` and `checkout`) → `sesn_…`; `POST /v1/sessions/{id}/events` with a `user.message` → 200 while running
+  or idle; `GET /v1/sessions/{id}` → status, `usage.list_cost` (cents as a string), budget, `stats.active_seconds`,
+  `stats.duration_seconds`; `GET /v1/sessions/{id}/events?order=desc` → `{"data":[…]}` newest first, with
+  `session.status_idle` / `session.thread_status_idle` (`stop_reason.type`) and `agent.message` with `processed_at`;
+  `POST /v1/sessions/{id}` with the budget body; `github-delegate run --user <account> -- <command>` (its own two lines
+  are dropped from the command's output); a large push needs `git -c http.postBuffer=157286400 push`.
+- UNVERIFIED (used, never seen): paging (`next_page` in the answer, `page=` in the query); `title`, `created_at`,
+  `updated_at` and `agent` on a listed session (the `agent` field is used only to adopt a session after a cut answer);
+  the event type `session.status_terminated`.
+
+The agent model and the environment are not built in: `agent_model` and `environment_id` stand in the config, and
+`launch` refuses and says so when either is missing.

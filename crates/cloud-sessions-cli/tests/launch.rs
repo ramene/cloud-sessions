@@ -15,7 +15,7 @@ struct Fake {
     messages: Vec<String>,
     budgets: Vec<String>,
     agents: usize,
-    environments: usize,
+    agent_bodies: Vec<Value>,
     /// Per "METHOD path": answers to give before the normal one (500, or 0 for "do it, then cut the answer").
     plan: HashMap<String, VecDeque<u16>>,
 }
@@ -41,11 +41,11 @@ fn fake_api() -> (String, Seen, Shared) {
         let body: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
         match (r.method.as_str(), r.path.as_str()) {
             ("GET", "/v1/sessions?limit=100") => (200, json!({"data": f.sessions}).to_string()),
-            ("POST", "/v1/environments") => { f.environments += 1; cut(json!({"id": "env_01Fake"}).to_string()) }
-            ("POST", "/v1/agents") => { f.agents += 1; cut(json!({"id": "agent_01Fake"}).to_string()) }
+            ("POST", "/v1/agents") => { f.agents += 1; f.agent_bodies.push(body.clone()); cut(json!({"id": "agent_01Fake"}).to_string()) }
             ("POST", "/v1/sessions") => {
                 let id = format!("sesn_01Launch{}", f.sessions.len() + 1);
-                let s = json!({"id": id, "title": body["title"], "status": "idle", "usage": {"list_cost": {"amount": "0", "currency": "USD"}}, "created_at": "2027-01-15T10:00:00Z"});
+                f.budgets.push(body["budget"]["max_list_cost"]["amount"].as_str().unwrap_or("").into());
+                let s = json!({"id": id, "agent": body["agent"], "status": "idle", "usage": {"list_cost": {"amount": "0", "currency": "USD"}}, "created_at": "2027-01-15T10:00:00Z"});
                 f.sessions.push(s.clone());
                 cut(s.to_string())
             }
@@ -82,11 +82,19 @@ struct World {
     task: PathBuf,
 }
 
+fn gitconfig(gnupg: &Path) -> PathBuf {
+    let file = gnupg.with_extension("gitconfig");
+    if !file.exists() {
+        std::fs::write(&file, "").unwrap();
+    }
+    file
+}
 fn sh(dir: &Path, gnupg: &Path, args: &[&str]) -> String {
     let out = Command::new(args[0])
         .args(&args[1..])
         .current_dir(dir)
         .env("GNUPGHOME", gnupg)
+        .env("GIT_CONFIG_GLOBAL", gitconfig(gnupg))
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "t")
@@ -194,12 +202,17 @@ fn world(name: &str) -> World {
         "fake-gh",
         &format!(
             r#"printf '%s\n' "$*" >> {d}/gh-argv.log
+echo "github-delegate run: you -> lane-bot"
+echo "... back to you" >&2
 case "$1 $2 $3" in
   "gh repo view") if [ -f {d}/repo-exists ]; then cat {d}/visibility; exit 0; else echo "GraphQL: Could not resolve to a Repository" >&2; exit 1; fi;;
   "gh repo create") touch {d}/repo-exists; echo create >> {d}/creates; exit 0;;
   "gh auth token") printf '%s\n' "{token}"; exit 0;;
 esac
-if [ "$1" = git ]; then echo push >> {d}/pushes; exit 0; fi
+if [ "$1" = git ]; then
+  if [ -f {d}/push-fails ]; then rm {d}/push-fails; echo "github-delegate run: back to you" >&2; echo "error: RPC failed; HTTP 400 curl 22 The requested URL returned error: 400" >&2; exit 1; fi
+  echo push >> {d}/pushes; exit 0
+fi
 exit 3"#
         ),
     );
@@ -224,7 +237,7 @@ esac"#
     std::fs::write(dir.join("approve-mode"), "yes").unwrap();
     merge_config(
         &home,
-        json!({"github_command": [gh], "approve_command": [approver], "limit_ceiling_dollars": 50}),
+        json!({"github_command": [gh], "approve_command": [approver], "limit_ceiling_dollars": 50, "agent_model": "claude-opus-5-5", "environment_id": "env_01Fake"}),
     );
     let task = dir.join("task.md");
     std::fs::write(&task, "Add a README section\n\nMore detail here.\n").unwrap();
@@ -251,6 +264,7 @@ impl World {
             .env("CLOUD_SESSIONS_HOME", &self.home)
             .env("CLOUD_SESSIONS_API", &self.base)
             .env("GNUPGHOME", &self.gnupg)
+            .env("GIT_CONFIG_GLOBAL", gitconfig(&self.gnupg))
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
@@ -342,7 +356,7 @@ fn a_launch_survives_a_crash_after_each_step_and_nothing_is_doubled() {
     {
         let mut f = w.fake.lock().unwrap();
         f.plan
-            .insert("POST /v1/environments".into(), VecDeque::from([500])); // crash after c
+            .insert("POST /v1/agents".into(), VecDeque::from([500])); // crash after c
         f.plan
             .insert("POST /v1/sessions".into(), VecDeque::from([500, 0])); // after the agent; then after the session was made
         f.plan.insert(
@@ -372,13 +386,51 @@ fn a_launch_survives_a_crash_after_each_step_and_nothing_is_doubled() {
         "the repository is made once and the commit sent once"
     );
     assert_eq!(
-        (f.environments, f.agents, f.sessions.len(), f.messages.len()),
-        (1, 1, 1, 1),
-        "one environment (one attempt failed), one agent, one session, one task"
+        (f.agents, f.sessions.len(), f.messages.len()),
+        (1, 1, 1),
+        "one agent (one attempt failed), one session, one task"
+    );
+    assert_eq!(f.agent_bodies[0]["model"], "claude-opus-5-5");
+    assert_eq!(
+        f.agent_bodies[0]["tools"],
+        json!([{"type": "agent_toolset_20260401", "default_config": {"permission_policy": {"type": "always_allow"}}, "configs": [{"name": "web_fetch", "enabled": false}, {"name": "web_search", "enabled": false}]}])
     );
     assert_eq!(f.messages[0], "Add a README section\n\nMore detail here.\n");
     assert!(f.budgets.iter().all(|b| b == "1250") && !f.budgets.is_empty());
     drop(f);
+    let made = w
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST" && r.path == "/v1/sessions")
+        .last()
+        .map(|r| serde_json::from_str::<Value>(&r.body).unwrap())
+        .unwrap();
+    assert_eq!(
+        (made["agent"].as_str(), made["environment_id"].as_str()),
+        (Some("agent_01Fake"), Some("env_01Fake"))
+    );
+    assert_eq!(
+        made["budget"],
+        json!({"type": "limit", "max_list_cost": {"amount": "1250", "currency": "USD"}})
+    );
+    assert_eq!(
+        (
+            made["resources"][0]["mount_path"].as_str(),
+            made["resources"][0]["checkout"]["name"].as_str(),
+            made["resources"][0]["url"].as_str()
+        ),
+        (
+            Some("/workspace/lane-repo"),
+            Some("main"),
+            Some("https://github.com/acme/lane-repo")
+        )
+    );
+    assert!(
+        made.get("title").is_none(),
+        "only the fields the real API was seen to take"
+    );
     assert_eq!(
         w.count("approver-calls"),
         1,
@@ -397,6 +449,10 @@ fn a_launch_survives_a_crash_after_each_step_and_nothing_is_doubled() {
             && input.contains("$12.50")
     );
     let push = std::fs::read_to_string(w.dir.join("gh-argv.log")).unwrap();
+    assert!(
+        push.contains("git -c http.postBuffer=157286400 -C "),
+        "{push}"
+    );
     assert!(
         push.contains(&format!(
             "push --porcelain https://github.com/acme/lane-repo.git {signed}:refs/heads/main"
@@ -470,7 +526,7 @@ fn a_too_old_approval_is_asked_again() {
         .lock()
         .unwrap()
         .plan
-        .insert("POST /v1/environments".into(), VecDeque::from([500]));
+        .insert("POST /v1/agents".into(), VecDeque::from([500]));
     let (code, _) = w.launch("lane-o", &signed, "10");
     assert_ne!(code, 0);
     let posts = w.posts();
@@ -684,4 +740,110 @@ fn a_launched_session_is_remembered_for_list() {
         (row["kind"].as_str(), row["tracked"].as_bool()),
         (Some("api"), Some(true))
     );
+}
+
+#[test]
+fn a_failed_push_is_one_sentence_and_the_same_launch_goes_on() {
+    let w = world("push");
+    let signed = w.signed.clone();
+    std::fs::write(w.dir.join("push-fails"), "").unwrap();
+    let (code, out) = w.launch("lane-push", &signed, "10");
+    assert_ne!(code, 0);
+    let error = serde_json::from_str::<Value>(out.trim()).unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("could not be sent to main of acme/lane-repo")
+            && error.contains("HTTP 400")
+            && error.contains("the same launch again goes on"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("github-delegate") && !error.contains('\n'),
+        "{error}"
+    );
+    assert_eq!(w.posts(), 0, "nothing went to the API after a failed push");
+    let (code, out) = w.launch("lane-push", &signed, "10");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        (
+            w.count("creates"),
+            w.count("pushes"),
+            w.count("approver-calls")
+        ),
+        (1, 1, 1)
+    );
+    assert!(
+        !std::fs::read_to_string(gitconfig(&w.gnupg))
+            .unwrap()
+            .contains("postBuffer"),
+        "nothing is written into a git config"
+    );
+    assert!(!std::fs::read_to_string(w.repo.join(".git/config"))
+        .unwrap()
+        .contains("postBuffer"));
+}
+
+#[test]
+fn without_a_model_or_an_environment_in_the_config_launch_says_so() {
+    let w = world("model");
+    let signed = w.signed.clone();
+    merge_config(&w.home, json!({"agent_model": null}));
+    let (code, out) = w.launch("lane-m1", &signed, "10");
+    assert!(code != 0 && out.contains("agent_model"), "{out}");
+    merge_config(
+        &w.home,
+        json!({"agent_model": "claude-opus-5-5", "environment_id": null}),
+    );
+    let (code, out) = w.launch("lane-m2", &signed, "10");
+    assert!(code != 0 && out.contains("environment_id"), "{out}");
+    assert_eq!(
+        (w.count("approver-calls"), w.count("gh-argv.log"), w.posts()),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn an_ssh_signature_git_cannot_check_names_the_setting() {
+    let w = world("ssh");
+    let raw = sh(
+        &w.repo,
+        &w.gnupg,
+        &["git", "cat-file", "commit", &w.unsigned],
+    );
+    let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("committer "))
+        .unwrap()
+        + 1;
+    lines.insert(
+        at,
+        "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lHAAAAAQ==\n -----END SSH SIGNATURE-----"
+            .into(),
+    );
+    let mut child = Command::new("git")
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .current_dir(&w.repo)
+        .env("GIT_CONFIG_GLOBAL", gitconfig(&w.gnupg))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        (lines.join("\n") + "\n").as_bytes(),
+    )
+    .unwrap();
+    let ssh = String::from_utf8(child.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    let (code, out) = w.launch("lane-ssh", &ssh, "10");
+    assert!(
+        code != 0 && out.contains("gpg.ssh.allowedSignersFile"),
+        "{out}"
+    );
+    assert_eq!((w.count("approver-calls"), w.posts()), (0, 0));
 }

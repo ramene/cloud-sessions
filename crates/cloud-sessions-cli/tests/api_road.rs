@@ -10,7 +10,7 @@ fn ev_page(rows: Value, next: Option<&str>) -> String {
 }
 fn session(id: &str, status: &str, used: &str, limit: Option<&str>) -> Value {
     let mut s = json!({"id": id, "title": format!("Title of {id}"), "status": status, "usage": {"list_cost": {"amount": used, "currency": "USD"}},
-                       "created_at": "2026-11-05T10:00:00Z", "updated_at": "2026-11-05T10:20:00Z"});
+                       "created_at": "2026-11-05T10:00:00Z", "updated_at": "2026-11-05T10:20:00Z", "stats": {"active_seconds": 120, "duration_seconds": 960}});
     if let Some(l) = limit {
         s["budget"] = json!({"type": "limit", "max_list_cost": {"amount": l, "currency": "USD"}});
     }
@@ -261,8 +261,9 @@ fn report_gives_the_last_message_whole_the_stop_reason_and_the_verdict() {
             r["cost_limit"].as_str(),
             r["seconds"].as_i64()
         ),
-        (Some("$12.34"), Some("$40.00"), Some(900))
+        (Some("$12.34"), Some("$40.00"), Some(960))
     );
+    assert_eq!(r["active_seconds"].as_i64(), Some(120));
     assert!(r["untrusted"].is_string());
     let empty = call(&c, "report", &["sesn_01Empty"]).unwrap();
     assert!(

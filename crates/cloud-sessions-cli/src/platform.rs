@@ -107,7 +107,7 @@ pub fn report_from(id: &str, session: &Value, rows_desc: &[Value]) -> Value {
     let text = message.map(|m| events::clean(&platform::message_text(m), usize::MAX));
     let stop = rows_desc
         .iter()
-        .find(|e| e["type"] == "session.status_idle")
+        .find(|e| e["type"] == "session.status_idle" || e["type"] == "session.thread_status_idle")
         .and_then(|e| text_of(&e["stop_reason"]["type"]));
     let verdict = text.as_deref().and_then(collect::verdict_line);
     let created = text_of(&session["created_at"]);
@@ -124,7 +124,7 @@ pub fn report_from(id: &str, session: &Value, rows_desc: &[Value]) -> Value {
            "stop_reason": stop, "budget_reached": stop.as_deref() == Some("budget_reached"), "verdict": verdict, "last_message": text,
            "note": if message.is_none() { json!("The session has no agent message yet.") } else { Value::Null },
            "cost_used": money(&session["usage"]["list_cost"]), "cost_limit": money(&session["budget"]["max_list_cost"]),
-           "created_at": created, "last_activity": last, "seconds": seconds, "url": platform::session_url(id), "untrusted": UNTRUSTED})
+           "created_at": created, "last_activity": last, "seconds": session["stats"]["duration_seconds"].as_i64().or(seconds), "active_seconds": session["stats"]["active_seconds"].as_i64(), "url": platform::session_url(id), "untrusted": UNTRUSTED})
 }
 
 /// `watch <sesn_…>`: print new events until the session is idle or terminated (then the report) or time runs out.

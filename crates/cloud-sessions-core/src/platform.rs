@@ -2,12 +2,14 @@
 //! reads it; this crate stores none) goes in the `x-api-key` header to `https://api.anthropic.com` only (or a
 //! loopback test server). The key is never in a `Debug` print, an error text or an output.
 //!
-//! From the API documentation (taken as given, checked here only against a fake server):
-//! `GET /v1/sessions?limit=N`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/events?order=desc` answer
-//! `{"data":[…]}`; `POST /v1/sessions/{id}` with `{"budget":{"type":"limit","max_list_cost":{…}}}` replaces the total
-//! limit. NOT in the documentation this was built from (marked UNVERIFIED where used): the paging field
-//! `next_page` / query `page`, `POST /v1/sessions/{id}/events` (send), `POST /v1/agents`, `POST /v1/environments`,
-//! `POST /v1/sessions` (create) and their bodies, and the event type `session.status_terminated`.
+//! From the API documentation and from the owner's calls against the real API on 2026-12-28 (checked here only
+//! against a fake server): `GET /v1/sessions?limit=N`, `GET /v1/sessions/{id}` (status, usage.list_cost, budget,
+//! stats.active_seconds, stats.duration_seconds), `GET /v1/sessions/{id}/events?order=desc` (`{"data":[…]}`, newest first;
+//! session.status_idle and session.thread_status_idle with stop_reason; agent.message with processed_at),
+//! `POST /v1/sessions/{id}` (budget), `POST /v1/sessions/{id}/events` (user.message; also while running or idle),
+//! `POST /v1/agents` and `POST /v1/sessions` with the bodies `launch` sends. UNVERIFIED where used: paging
+//! (`next_page` / `page=`), `title`, `created_at`, `updated_at` and `agent` on a listed session, and the event type
+//! `session.status_terminated`.
 use crate::events::{self, Event};
 use crate::Result;
 use serde_json::{json, Value};
@@ -111,7 +113,7 @@ pub fn parse_event(value: &Value) -> Option<Event> {
     let kind = value["type"].as_str().unwrap_or("event").to_string();
     let text = match kind.as_str() {
         "agent.message" | "user.message" => message_text(value),
-        "session.status_idle" => format!(
+        "session.status_idle" | "session.thread_status_idle" => format!(
             "· idle: {}",
             value["stop_reason"]["type"].as_str().unwrap_or("unknown")
         ),
@@ -341,12 +343,11 @@ impl Platform {
         let id = parse_platform_id(id)?;
         self.call(&format!("/v1/sessions/{id}"), Some(&json!({"budget": {"type": "limit", "max_list_cost": {"amount": cents.to_string(), "currency": "USD"}}})), &[])
     }
-    /// UNVERIFIED route and body: create something (`/v1/agents`, `/v1/environments`, `/v1/sessions`). `secrets` are
-    /// stripped from any error text.
+    /// Create an agent (`/v1/agents`) or a session (`/v1/sessions`). `secrets` are stripped from any error text.
     pub fn create(&self, path: &str, body: &Value, secrets: &[&str]) -> Result<Value> {
         self.call(path, Some(body), secrets)
     }
-    /// UNVERIFIED shape: a user message into a session.
+    /// A user message into a session (answered 200 while it runs and while it is idle).
     pub fn send_message(&self, id: &str, text: &str) -> Result<Value> {
         let id = parse_platform_id(id)?;
         self.call(&format!("/v1/sessions/{id}/events"), Some(&json!({"events": [{"type": "user.message", "content": [{"type": "text", "text": text}]}]})), &[])
