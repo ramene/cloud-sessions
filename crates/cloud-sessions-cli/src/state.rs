@@ -17,6 +17,13 @@ pub fn save(home: &Path, state: &State) -> Result<()> {
 }
 
 impl State {
+    /// One top-level entry (`Value::Null` when absent), for the API road's records (no secrets).
+    pub fn get(&self, key: &str) -> &Value { &self.0[key] }
+    pub fn entry(&mut self, key: &str) -> &mut Value {
+        if !self.0[key].is_object() { self.0[key] = json!({}); }
+        &mut self.0[key]
+    }
+    pub fn put(&mut self, key: &str, value: Value) { self.0[key] = value; }
     fn day(now: u64) -> u64 { now / 86_400 }
     pub fn check_start_cap(&self, now: u64, cap: u64) -> Result<()> {
         let today = self.0["starts"]["day"].as_u64() == Some(Self::day(now));

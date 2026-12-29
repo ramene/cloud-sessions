@@ -4,7 +4,7 @@
 use cloud_sessions_cli::{mcp, Ctx};
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 8] = ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report"];
+const TOOLS: [&str; 9] = ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report", "cloud_launch"];
 
 fn ctx() -> Ctx {
     let home = std::env::temp_dir().join(format!("cs-mcp-tools-{}", std::process::id()));
@@ -93,4 +93,11 @@ fn cloud_routines() {
 fn cloud_report() {
     assert_eq!(hints("cloud_report"), (true, false, true, true));
     refuses("cloud_report", json!({}), "session is required");
+}
+
+#[test]
+fn cloud_launch() {
+    // Each call only ASKS; the person approves outside the tool. The same lane name again starts nothing.
+    assert_eq!(hints("cloud_launch"), (false, false, true, true));
+    refuses("cloud_launch", json!({"name": "x"}), "source is required");
 }

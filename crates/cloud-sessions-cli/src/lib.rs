@@ -25,9 +25,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub mod approve;
 pub mod auth;
 pub mod collect;
 pub mod config;
+pub mod launch;
 pub mod mcp;
 pub mod platform;
 pub mod state;
@@ -81,7 +83,7 @@ pub struct Args {
     pub values: HashMap<String, String>,
     pub switches: Vec<String>,
 }
-const VALUE_FLAGS: [&str; 19] = ["cast", "size", "batch", "prompts", "files", "dir", "prompt", "message", "after", "interval", "max-seconds", "title", "from-file", "repo", "seen", "out", "idle-max", "mp4", "runs"];
+const VALUE_FLAGS: [&str; 24] = ["cast", "size", "batch", "prompts", "files", "dir", "prompt", "message", "after", "interval", "max-seconds", "title", "from-file", "repo", "seen", "out", "idle-max", "mp4", "runs", "name", "source", "commit", "task", "limit"];
 pub fn parse_args(args: &[String]) -> Result<Args> {
     let mut parsed = Args::default();
     let mut iter = args.iter();
@@ -120,6 +122,8 @@ pub fn run(ctx: &Ctx, command: &str, args: &[String], stdin: &mut dyn Read) -> R
         match command {
             "events" => return platform::events(ctx, &args, &id),
             "report" => return platform::report(ctx, &id),
+            "limit" => return platform::limit(ctx, &args, &id),
+            "send" => return platform::send(ctx, &args, &id, stdin),
             _ => {}
         }
     }
@@ -138,6 +142,8 @@ pub fn run(ctx: &Ctx, command: &str, args: &[String], stdin: &mut dyn Read) -> R
         "stop" => stop(&args),
         "mark" => mark(ctx, &args),
         "report" => report(ctx, &args),
+        "launch" => launch::launch(ctx, &args),
+        "limit" => Err("limit works only for Claude Platform API sessions (ids that begin with sesn_).".into()),
         other => Err(format!("Unknown command {other}. Use start, send, events, cast, endcard, collect, watch, list, routines, track, untrack, stop, mark, allow, auth or mcp.")),
     }
 }

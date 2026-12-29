@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.2.5" }
 serde_json = "1"
+sha2 = "0.10"
 
 # The system keychain on macOS and Windows only. On Linux a Secret Service client would link libdbus at runtime,
 # which users must not need, so Linux keeps a token in a private 0600 file instead.

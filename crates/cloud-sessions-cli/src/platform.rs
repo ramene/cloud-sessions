@@ -1,7 +1,7 @@
 //! The Claude Platform API road (`sesn_…` ids): the same verbs as the claude.ai road, read with the API key from
 //! the file named in the config. Reading is free; `limit` and `send` change or spend and ask the person first
 //! (see `approve`). Session text is untrusted data and every output that carries it says so.
-use crate::{collect, config, Args, Ctx, Result, UNTRUSTED};
+use crate::{approve, collect, config, state, Args, Ctx, Result, UNTRUSTED};
 use cloud_sessions_core::{credentials, events, platform::{self, Platform}};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -116,4 +116,59 @@ pub fn watch(ctx: &Ctx, args: &Args, id: &str, emit: &mut dyn FnMut(Value)) -> R
         }
         std::thread::sleep(Duration::from_secs(interval));
     }
+}
+
+/// `limit <sesn_…> <dollars>`: replace the TOTAL spending limit. Refused at or below what is used and above the ceiling
+/// in the config (default $50); asks the person before the change.
+pub fn limit(ctx: &Ctx, args: &Args, id: &str) -> Result<Value> {
+    let given = args.positional.get(1).ok_or("Give the new TOTAL limit in dollars: cloud-sessions limit <session> <dollars>.")?;
+    let cents = platform::parse_dollars(given)?;
+    let ceiling = config::ceiling_cents(&ctx.home);
+    if cents > ceiling {
+        return Err(format!("{} is above the ceiling of {} (limit_ceiling_dollars in the config). Nothing was changed.", platform::dollars(cents), platform::dollars(ceiling)));
+    }
+    let client = client(ctx)?;
+    let session = client.session(id)?;
+    let currency = session["usage"]["list_cost"]["currency"].as_str().unwrap_or("USD");
+    if currency != "USD" {
+        return Err(format!("This session counts its cost in {currency}; limit works in US dollars only. Nothing was changed."));
+    }
+    let used = platform::cents(&session["usage"]["list_cost"]).unwrap_or(0);
+    if cents <= used {
+        return Err(format!("The new total limit {} must be above what the session has used ({}). Nothing was changed.", platform::dollars(cents), platform::dollars(used)));
+    }
+    let lines = vec![
+        format!("Change the TOTAL spending limit of the Claude Platform API session {id}."),
+        format!("Title: {}", text_of(&session["title"]).map(|t| events::one_line(&t, 120)).unwrap_or_else(|| "-".into())),
+        format!("Used so far: {}; limit now: {}.", platform::dollars(used), money(&session["budget"]["max_list_cost"]).unwrap_or_else(|| "none".into())),
+        format!("New total limit: {} (the ceiling in the config is {}).", platform::dollars(cents), platform::dollars(ceiling)),
+        format!("The session may spend up to {} more.", platform::dollars(cents - used)),
+    ];
+    approve::ask(&ctx.home, &lines, &approve::digest(&json!({"action": "limit", "session": id, "limit_cents": cents})))?;
+    client.set_budget(id, cents)?;
+    Ok(json!({"ok": true, "session_id": id, "limit": platform::dollars(cents), "used": platform::dollars(used), "url": platform::session_url(id)}))
+}
+
+/// `send <sesn_…> --message <text|->`: one message into an API session (it spends within the session's limit). Asks
+/// the person first; the same rate limits as the claude.ai road.
+pub fn send(ctx: &Ctx, args: &Args, id: &str, stdin: &mut dyn std::io::Read) -> Result<Value> {
+    let message = args.text("message", stdin)?;
+    if message.is_empty() || message.chars().count() > 20_000 {
+        return Err("The message must be 1–20000 characters.".into());
+    }
+    let client = client(ctx)?;
+    let session = client.session(id)?;
+    let lines = vec![
+        format!("Send a message into the Claude Platform API session {id}."),
+        format!("Title: {}", text_of(&session["title"]).map(|t| events::one_line(&t, 120)).unwrap_or_else(|| "-".into())),
+        format!("Message: {}", events::one_line(message.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 120)),
+        format!("Length: {} characters.", message.chars().count()),
+        format!("Cost so far: {}; the session works on it within its limit.", cost_line(&session)),
+    ];
+    approve::ask(&ctx.home, &lines, &approve::digest(&json!({"action": "send", "session": id, "message": message})))?;
+    let mut st = state::load(&ctx.home);
+    st.admit_send(id, (ctx.now)())?;
+    state::save(&ctx.home, &st)?;
+    client.send_message(id, &message)?;
+    Ok(json!({"ok": true, "session_id": id, "url": platform::session_url(id)}))
 }

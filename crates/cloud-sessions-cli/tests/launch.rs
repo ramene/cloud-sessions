@@ -1,0 +1,298 @@
+//! `launch`, `limit` and `send` on the API road: a fake GitHub command, a fake approval command and a fake API that
+//! records every request. No network, no real key, no real GitHub token: both are made at run time and must never show
+//! up in an output, an error, a state file or a process argument.
+mod support;
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use support::{leaks, merge_config, scratch, script, serve, with_key, Request, Seen};
+
+#[derive(Default)]
+struct Fake {
+    sessions: Vec<Value>,
+    messages: Vec<String>,
+    budgets: Vec<String>,
+    agents: usize,
+    environments: usize,
+    /// Per "METHOD path": answers to give before the normal one (500, or 0 for "do it, then cut the answer").
+    plan: HashMap<String, VecDeque<u16>>,
+}
+type Shared = Arc<Mutex<Fake>>;
+
+fn fake_api() -> (String, Seen, Shared) {
+    let shared: Shared = Arc::default();
+    let fake = shared.clone();
+    let (base, seen) = serve(move |r: &Request| {
+        let mut f = fake.lock().unwrap();
+        let key = format!("{} {}", r.method, r.path);
+        let planned = f.plan.get_mut(&key).and_then(VecDeque::pop_front);
+        if planned == Some(500) {
+            return (500, r#"{"error":{"message":"boom"}}"#.into());
+        }
+        let cut = |answer: String| if planned == Some(0) { (0, answer) } else { (200, answer) };
+        let body: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/v1/sessions?limit=100") => (200, json!({"data": f.sessions}).to_string()),
+            ("POST", "/v1/environments") => { f.environments += 1; cut(json!({"id": "env_01Fake"}).to_string()) }
+            ("POST", "/v1/agents") => { f.agents += 1; cut(json!({"id": "agent_01Fake"}).to_string()) }
+            ("POST", "/v1/sessions") => {
+                let id = format!("sesn_01Launch{}", f.sessions.len() + 1);
+                let s = json!({"id": id, "title": body["title"], "status": "idle", "usage": {"list_cost": {"amount": "0", "currency": "USD"}}, "created_at": "2027-01-15T10:00:00Z"});
+                f.sessions.push(s.clone());
+                cut(s.to_string())
+            }
+            ("GET", p) if p.starts_with("/v1/sessions/sesn_01Done") && !p.contains("/events") => (200, json!({"id": "sesn_01Done", "status": "running", "usage": {"list_cost": {"amount": "1200", "currency": "USD"}}, "budget": {"type": "limit", "max_list_cost": {"amount": "2000", "currency": "USD"}}}).to_string()),
+            ("POST", "/v1/sessions/sesn_01Done") => { f.budgets.push(body["budget"]["max_list_cost"]["amount"].as_str().unwrap_or("").into()); (200, "{}".into()) }
+            ("POST", "/v1/sessions/sesn_01Done/events") => { f.messages.push(body["events"][0]["content"][0]["text"].as_str().unwrap_or("").into()); (200, "{}".into()) }
+            ("POST", p) if p.ends_with("/events") => {
+                f.messages.push(body["events"][0]["content"][0]["text"].as_str().unwrap_or("").into());
+                cut(json!({"data": []}).to_string())
+            }
+            ("POST", p) if p.starts_with("/v1/sessions/sesn_01Launch") => { f.budgets.push(body["budget"]["max_list_cost"]["amount"].as_str().unwrap_or("").into()); cut("{}".into()) }
+            ("GET", p) if p.ends_with("/events?order=desc") => {
+                let rows: Vec<Value> = f.messages.iter().enumerate().rev().map(|(i, m)| json!({"id": format!("u{i}"), "type": "user.message", "content": [{"type": "text", "text": m}]})).collect();
+                (200, json!({"data": rows}).to_string())
+            }
+            _ => (404, r#"{"error":{"message":"not found"}}"#.into()),
+        }
+    });
+    (base, seen, shared)
+}
+
+struct World {
+    dir: PathBuf,
+    home: PathBuf,
+    repo: PathBuf,
+    gnupg: PathBuf,
+    base: String,
+    seen: Seen,
+    fake: Shared,
+    key: String,
+    token: String,
+    signed: String,
+    unsigned: String,
+    task: PathBuf,
+}
+
+fn sh(dir: &Path, gnupg: &Path, args: &[&str]) -> String {
+    let out = Command::new(args[0]).args(&args[1..]).current_dir(dir).env("GNUPGHOME", gnupg).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@example.invalid").output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn world(name: &str) -> World {
+    let dir = scratch(name);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let gnupg = PathBuf::from(format!("/tmp/csg{}{}", std::process::id(), name.len() * 7 + name.bytes().map(|b| b as usize).sum::<usize>()));
+    let _ = std::fs::remove_dir_all(&gnupg);
+    std::fs::create_dir_all(&gnupg).unwrap();
+    std::fs::set_permissions(&gnupg, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    sh(&dir, &gnupg, &["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", "Lane Test <lane@example.invalid>", "ed25519", "sign", "never"]);
+    let fpr = sh(&dir, &gnupg, &["gpg", "--list-secret-keys", "--with-colons"]).lines().find(|l| l.starts_with("fpr")).unwrap().split(':').nth(9).unwrap().to_string();
+    let repo = dir.join("src");
+    std::fs::create_dir_all(&repo).unwrap();
+    sh(&repo, &gnupg, &["git", "init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    std::fs::write(repo.join("b.txt"), "b").unwrap();
+    sh(&repo, &gnupg, &["git", "add", "."]);
+    sh(&repo, &gnupg, &["git", "-c", "gpg.format=openpgp", "-c", &format!("user.signingkey={fpr}"), "commit", "-q", "-S", "-m", "signed"]);
+    let signed = sh(&repo, &gnupg, &["git", "rev-parse", "HEAD"]);
+    std::fs::write(repo.join("c.txt"), "c").unwrap();
+    sh(&repo, &gnupg, &["git", "add", "."]);
+    sh(&repo, &gnupg, &["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "unsigned"]);
+    let unsigned = sh(&repo, &gnupg, &["git", "rev-parse", "HEAD"]);
+    let (base, seen, fake) = fake_api();
+    let key = with_key(&home, 0o600);
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let token = format!("ghp_{n}{}", std::process::id());
+    let d = dir.display();
+    let gh = script(&dir, "fake-gh", &format!(r#"printf '%s\n' "$*" >> {d}/gh-argv.log
+case "$1 $2 $3" in
+  "gh repo view") if [ -f {d}/repo-exists ]; then cat {d}/visibility; exit 0; else echo "GraphQL: Could not resolve to a Repository" >&2; exit 1; fi;;
+  "gh repo create") touch {d}/repo-exists; echo create >> {d}/creates; exit 0;;
+  "gh auth token") printf '%s\n' "{token}"; exit 0;;
+esac
+if [ "$1" = git ]; then echo push >> {d}/pushes; exit 0; fi
+exit 3"#));
+    std::fs::write(dir.join("visibility"), "PRIVATE\n").unwrap();
+    let approver = script(&dir, "fake-approve", &format!(r#"printf '%s\n' "$*" >> {d}/approver-argv.log
+echo call >> {d}/approver-calls
+input=$(cat)
+printf '%s\n' "$input" > {d}/approver-input
+sha=$(printf '%s\n' "$input" | sed -n 's/^sha256 //p')
+case $(cat {d}/approve-mode) in
+  yes) echo "$sha";;
+  no) exit 1;;
+  replay) if [ -f {d}/approved ]; then cat {d}/approved; else echo "$sha" > {d}/approved; echo "$sha"; fi;;
+  once) if [ -f {d}/used ]; then exit 1; fi; touch {d}/used; echo "$sha";;
+esac"#));
+    std::fs::write(dir.join("approve-mode"), "yes").unwrap();
+    merge_config(&home, json!({"github_command": [gh], "approve_command": [approver], "limit_ceiling_dollars": 50}));
+    let task = dir.join("task.md");
+    std::fs::write(&task, "Add a README section\n\nMore detail here.\n").unwrap();
+    World { dir, home, repo, gnupg, base, seen, fake, key, token, signed, unsigned, task }
+}
+
+impl World {
+    fn program(&self, args: &[&str]) -> (i32, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_cloud-sessions")).args(args).env("CLOUD_SESSIONS_HOME", &self.home).env("CLOUD_SESSIONS_API", &self.base)
+            .env("GNUPGHOME", &self.gnupg).stdin(std::process::Stdio::null()).output().unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!leaks(&text, &self.key) && !text.contains(&self.token), "a secret in the output of {args:?}: {text}");
+        (out.status.code().unwrap_or(-1), text)
+    }
+    fn launch(&self, lane: &str, commit: &str, limit: &str) -> (i32, String) {
+        let repo = self.repo.display().to_string();
+        let task = self.task.display().to_string();
+        self.program(&["launch", "--name", lane, "--source", &repo, "--commit", commit, "--repo", "acme/lane-repo", "--task", &task, "--limit", limit])
+    }
+    fn count(&self, file: &str) -> usize {
+        std::fs::read_to_string(self.dir.join(file)).map(|t| t.lines().count()).unwrap_or(0)
+    }
+    fn mode(&self, m: &str) {
+        std::fs::write(self.dir.join("approve-mode"), m).unwrap();
+    }
+    fn posts(&self) -> usize {
+        self.seen.lock().unwrap().iter().filter(|r| r.method == "POST").count()
+    }
+    /// No secret in any state file, log, process argument or request other than the one that needs the GitHub token.
+    fn no_secret_anywhere(&self) {
+        for file in ["home/state.json", "home/config.json", "gh-argv.log", "approver-argv.log", "approver-input"] {
+            let text = std::fs::read_to_string(self.dir.join(file)).unwrap_or_default();
+            assert!(!text.contains(&self.token) && !leaks(&text, &self.key), "{file} holds a secret");
+        }
+        for r in self.seen.lock().unwrap().iter() {
+            assert!(!leaks(&r.path, &self.key) && !leaks(&r.body, &self.key));
+            let may_hold_token = r.method == "POST" && r.path == "/v1/sessions";
+            assert!(may_hold_token || !r.body.contains(&self.token), "{} {} carries the GitHub token", r.method, r.path);
+            if may_hold_token {
+                let body: Value = serde_json::from_str(&r.body).unwrap();
+                assert_eq!(body["resources"][0]["authorization_token"], self.token.as_str(), "the token goes only into that one field");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_launch_survives_a_crash_after_each_step_and_nothing_is_doubled() {
+    let w = world("crash");
+    {
+        let mut f = w.fake.lock().unwrap();
+        f.plan.insert("POST /v1/environments".into(), VecDeque::from([500])); // crash after c
+        f.plan.insert("POST /v1/sessions".into(), VecDeque::from([500, 0])); // after the agent; then after the session was made
+        f.plan.insert("POST /v1/sessions/sesn_01Launch1/events".into(), VecDeque::from([0])); // after the task was sent
+    }
+    let signed = w.signed.clone();
+    for round in 1..=4 {
+        let (code, out) = w.launch("lane-one", &signed, "12.50");
+        assert_ne!(code, 0, "round {round} must stop: {out}");
+    }
+    let (code, out) = w.launch("lane-one", &signed, "12.50");
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["url"], "https://platform.claude.com/workspaces/default/sessions/sesn_01Launch1");
+    let (code, out) = w.launch("lane-one", &signed, "12.50");
+    assert_ne!(code, 0);
+    assert!(out.contains("launched already"), "{out}");
+    let f = w.fake.lock().unwrap();
+    assert_eq!((w.count("creates"), w.count("pushes")), (1, 1), "the repository is made once and the commit sent once");
+    assert_eq!((f.environments, f.agents, f.sessions.len(), f.messages.len()), (1, 1, 1, 1), "one environment (one attempt failed), one agent, one session, one task");
+    assert_eq!(f.messages[0], "Add a README section\n\nMore detail here.\n");
+    assert!(f.budgets.iter().all(|b| b == "1250") && !f.budgets.is_empty());
+    drop(f);
+    assert_eq!(w.count("approver-calls"), 1, "one approval for the whole launch, reused within ten minutes");
+    let input = std::fs::read_to_string(w.dir.join("approver-input")).unwrap();
+    assert_eq!(input.lines().count(), 6, "five plain lines and the sha256: {input}");
+    assert!(input.contains("(2 files)") && input.contains("PRIVATE GitHub repository acme/lane-repo") && input.contains("Task: Add a README section") && input.contains("$12.50"));
+    let push = std::fs::read_to_string(w.dir.join("gh-argv.log")).unwrap();
+    assert!(push.contains(&format!("push --porcelain https://github.com/acme/lane-repo.git {signed}:refs/heads/main")), "{push}");
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(w.home.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state["agents"]["acme/lane-repo"], "agent_01Fake");
+    assert!(state["api_sessions"]["sesn_01Launch1"].is_object(), "remembered for list, report and watch");
+    w.no_secret_anywhere();
+    // A second lane with the same facts needs a new approval: the first one was used.
+    w.mode("no");
+    let (code, out) = w.launch("lane-two", &signed, "12.50");
+    assert_ne!(code, 0);
+    assert!(out.contains("did not approve"), "{out}");
+    assert_eq!(w.fake.lock().unwrap().sessions.len(), 1);
+}
+
+#[test]
+fn a_refused_or_mismatched_approval_sends_nothing() {
+    let w = world("refuse");
+    let signed = w.signed.clone();
+    w.mode("no");
+    let (code, out) = w.launch("lane-r", &signed, "10");
+    assert!(code != 0 && out.contains("did not approve"), "{out}");
+    assert_eq!((w.count("gh-argv.log"), w.posts()), (0, 0), "nothing went to GitHub or the API");
+    // Approved for a limit of $10; asked again for $20: the sha256 that comes back is the old one.
+    w.mode("replay");
+    std::fs::remove_file(w.dir.join("approved")).ok();
+    let _ = w.program(&["launch", "--name", "lane-r", "--source", "/nonexistent", "--commit", &signed, "--repo", "acme/lane-repo", "--task", &w.task.display().to_string(), "--limit", "10"]);
+    let other = w.dir.join("approved");
+    std::fs::write(&other, "0".repeat(64) + "\n").unwrap();
+    let (code, out) = w.launch("lane-r", &signed, "20");
+    assert!(code != 0 && out.contains("does not match"), "{out}");
+    // Another task text: the same.
+    std::fs::write(&w.task, "Something else\n").unwrap();
+    let (code, out) = w.launch("lane-r", &signed, "10");
+    assert!(code != 0 && out.contains("does not match"), "{out}");
+    assert_eq!((w.count("gh-argv.log"), w.posts()), (0, 0));
+    w.no_secret_anywhere();
+}
+
+#[test]
+fn a_too_old_approval_is_asked_again() {
+    let w = world("old");
+    let signed = w.signed.clone();
+    w.mode("once");
+    w.fake.lock().unwrap().plan.insert("POST /v1/environments".into(), VecDeque::from([500]));
+    let (code, _) = w.launch("lane-o", &signed, "10");
+    assert_ne!(code, 0);
+    let posts = w.posts();
+    let path = w.home.join("state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let at = state["approvals"]["lane-o"]["at"].as_u64().unwrap();
+    state["approvals"]["lane-o"]["at"] = json!(at - 601);
+    std::fs::write(&path, state.to_string()).unwrap();
+    let (code, out) = w.launch("lane-o", &signed, "10");
+    assert!(code != 0 && out.contains("did not approve"), "an approval older than ten minutes is not used: {out}");
+    assert_eq!(w.count("approver-calls"), 2);
+    assert_eq!(w.posts(), posts, "nothing more was sent");
+}
+
+#[test]
+fn a_public_repository_or_an_unsigned_commit_stops_everything() {
+    let w = world("public");
+    let signed = w.signed.clone();
+    let unsigned = w.unsigned.clone();
+    let (code, out) = w.launch("lane-u", &unsigned, "10");
+    assert!(code != 0 && out.contains("no good signature"), "{out}");
+    assert_eq!((w.count("approver-calls"), w.count("gh-argv.log"), w.posts()), (0, 0, 0), "refused before anything is asked or sent");
+    std::fs::write(w.dir.join("repo-exists"), "").unwrap();
+    std::fs::write(w.dir.join("visibility"), "PUBLIC\n").unwrap();
+    let (code, out) = w.launch("lane-p", &signed, "10");
+    assert!(code != 0 && out.contains("not private"), "{out}");
+    assert_eq!((w.count("pushes"), w.count("creates"), w.posts()), (0, 0, 0));
+    let (code, out) = w.launch("lane-c", &signed, "51");
+    assert!(code != 0 && out.contains("at most $50.00"), "{out}");
+    w.no_secret_anywhere();
+}
+
+#[test]
+fn without_an_approve_command_and_without_a_terminal_it_is_refused() {
+    let w = world("notty");
+    merge_config(&w.home, json!({"approve_command": null}));
+    let signed = w.signed.clone();
+    let (code, out) = w.launch("lane-t", &signed, "10");
+    assert!(code != 0 && out.contains("no terminal"), "{out}");
+    assert_eq!((w.count("gh-argv.log"), w.posts()), (0, 0));
+    let (code, out) = w.program(&["limit", "sesn_01Done", "15"]);
+    assert!(code != 0 && out.contains("no terminal"), "{out}");
+    assert_eq!(w.posts(), 0);
+}

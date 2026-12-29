@@ -69,6 +69,10 @@ pub fn cents(money: &Value) -> Option<u64> {
 pub fn time_ms(text: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(text.trim()).ok().map(|t| t.timestamp_millis())
 }
+/// `YYYY-MM` (UTC) of a unix time.
+pub fn month_of(unix_secs: u64) -> String {
+    chrono::DateTime::from_timestamp(unix_secs as i64, 0).map(|t| t.format("%Y-%m").to_string()).unwrap_or_default()
+}
 /// `1234` → `$12.34`.
 pub fn dollars(cents: u64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
@@ -233,6 +237,11 @@ impl Platform {
     pub fn set_budget(&self, id: &str, cents: u64) -> Result<Value> {
         let id = parse_platform_id(id)?;
         self.call(&format!("/v1/sessions/{id}"), Some(&json!({"budget": {"type": "limit", "max_list_cost": {"amount": cents.to_string(), "currency": "USD"}}})), &[])
+    }
+    /// UNVERIFIED route and body: create something (`/v1/agents`, `/v1/environments`, `/v1/sessions`). `secrets` are
+    /// stripped from any error text.
+    pub fn create(&self, path: &str, body: &Value, secrets: &[&str]) -> Result<Value> {
+        self.call(path, Some(body), secrets)
     }
     /// UNVERIFIED shape: a user message into a session.
     pub fn send_message(&self, id: &str, text: &str) -> Result<Value> {

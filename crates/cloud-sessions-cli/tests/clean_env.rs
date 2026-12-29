@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-const TOOLS: [&str; 8] = [
-    "cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report",
+const TOOLS: [&str; 9] = [
+    "cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report", "cloud_launch",
 ];
 
 #[test]
