@@ -80,6 +80,8 @@ struct World {
     signed: String,
     unsigned: String,
     task: PathBuf,
+    /// The uid the approver key file must belong to (root in a real build; the file's owner here, behind the test door).
+    root_uid: std::cell::Cell<u32>,
 }
 
 fn gitconfig(gnupg: &Path) -> PathBuf {
@@ -229,15 +231,89 @@ echo call >> {d}/approver-calls
 input=$(cat)
 printf '%s\n' "$input" > {d}/approver-input
 sha=$(printf '%s\n' "$input" | sed -n 's/^sha256 //p')
-case $(cat {d}/approve-mode) in
-  yes) echo "$sha";;
+at=$(date +%s)
+key={d}/key.pem
+mode=$(cat {d}/approve-mode)
+case $mode in
   no) exit 1;;
-  replay) if [ -f {d}/approved ]; then cat {d}/approved; else echo "$sha" > {d}/approved; echo "$sha"; fi;;
-  once) if [ -f {d}/used ]; then exit 1; fi; touch {d}/used; echo "$sha";;
-esac"#
+  echo) echo "$sha"; exit 0;;
+  otherkey) key={d}/other.pem;;
+  otherdigest) sha=0000000000000000000000000000000000000000000000000000000000000000;;
+  old) at=$((at - 700));;
+  once) if [ -f {d}/used ]; then exit 1; fi; touch {d}/used;;
+  replay) if [ -f {d}/approved ]; then cat {d}/approved; exit 0; fi;;
+esac
+sig=$(printf 'cloud-sessions approval 1\n%s\n%s\n' "$sha" "$at" | openssl dgst -sha256 -sign "$key" | base64 -w0)
+out=$(printf 'approved by the test key\nat %s\nsig %s' "$at" "$sig")
+if [ "$mode" = replay ]; then printf '%s\n' "$out" > {d}/approved; fi
+printf '%s\n' "$out""#
         ),
     );
     std::fs::write(dir.join("approve-mode"), "yes").unwrap();
+    let approver_dir = dir.join("approver");
+    std::fs::create_dir_all(&approver_dir).unwrap();
+    for (name, args) in [
+        (
+            "key",
+            vec![
+                "ecparam",
+                "-name",
+                "prime256v1",
+                "-genkey",
+                "-noout",
+                "-out",
+                "key.pem",
+            ],
+        ),
+        (
+            "other",
+            vec![
+                "ecparam",
+                "-name",
+                "prime256v1",
+                "-genkey",
+                "-noout",
+                "-out",
+                "other.pem",
+            ],
+        ),
+    ] {
+        let ok = Command::new("openssl")
+            .args(&args)
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "openssl {name}");
+    }
+    let ok = Command::new("openssl")
+        .args([
+            "ec",
+            "-in",
+            "key.pem",
+            "-pubout",
+            "-out",
+            "approver/approver.pem",
+        ])
+        .current_dir(&dir)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    std::fs::set_permissions(
+        &approver_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        approver_dir.join("approver.pem"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    )
+    .unwrap();
+    let root_uid = std::os::unix::fs::MetadataExt::uid(
+        &std::fs::metadata(approver_dir.join("approver.pem")).unwrap(),
+    );
     merge_config(
         &home,
         json!({"github_command": [gh], "approve_command": [approver], "limit_ceiling_dollars": 50, "agent_model": "claude-opus-5-5", "environment_id": "env_01Fake"}),
@@ -257,6 +333,7 @@ esac"#
         signed,
         unsigned,
         task,
+        root_uid: std::cell::Cell::new(root_uid),
     }
 }
 
@@ -268,6 +345,14 @@ impl World {
             .env("CLOUD_SESSIONS_API", &self.base)
             .env("GNUPGHOME", &self.gnupg)
             .env("GIT_CONFIG_GLOBAL", gitconfig(&self.gnupg))
+            .env(
+                "CLOUD_SESSIONS_TEST_APPROVER_PEM",
+                self.dir.join("approver/approver.pem"),
+            )
+            .env(
+                "CLOUD_SESSIONS_TEST_ROOT_UID",
+                self.root_uid.get().to_string(),
+            )
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
@@ -508,7 +593,8 @@ fn a_refused_or_mismatched_approval_sends_nothing() {
         "10",
     ]);
     let other = w.dir.join("approved");
-    std::fs::write(&other, "0".repeat(64) + "\n").unwrap();
+    let _ = &other;
+    w.mode("otherdigest");
     let (code, out) = w.launch("lane-r", &signed, "20");
     assert!(code != 0 && out.contains("does not match"), "{out}");
     // Another task text: the same.
@@ -574,7 +660,7 @@ fn a_public_repository_or_an_unsigned_commit_stops_everything() {
 #[test]
 fn without_an_approve_command_and_without_a_terminal_it_is_refused() {
     let w = world("notty");
-    merge_config(&w.home, json!({"approve_command": null}));
+    std::fs::remove_file(w.dir.join("approver/approver.pem")).unwrap();
     let signed = w.signed.clone();
     let (code, out) = w.launch("lane-t", &signed, "10");
     assert!(code != 0 && out.contains("no terminal"), "{out}");
@@ -848,4 +934,52 @@ fn an_ssh_signature_git_cannot_check_names_the_setting() {
         "{out}"
     );
     assert_eq!((w.count("approver-calls"), w.posts()), (0, 0));
+}
+
+#[test]
+fn only_a_signature_of_the_approver_key_over_these_facts_counts() {
+    let w = world("sig");
+    for (mode, needle) in [
+        ("echo", "signed approval"),
+        ("otherkey", "does not match"),
+        ("otherdigest", "does not match"),
+        ("old", "too old"),
+    ] {
+        w.mode(mode);
+        let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+        assert!(code != 0 && out.contains(needle), "{mode}: {out}");
+        let signed = w.signed.clone();
+        let (code, out) = w.launch(&format!("lane-{mode}"), &signed, "10");
+        assert!(code != 0 && out.contains(needle), "launch {mode}: {out}");
+    }
+    assert_eq!(
+        (w.posts(), w.count("gh-argv.log")),
+        (0, 0),
+        "nothing sent for a refused approval"
+    );
+    w.mode("replay");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+    assert!(
+        code != 0 && out.contains("used already"),
+        "the same signed approval a second time: {out}"
+    );
+    w.mode("yes");
+    assert_eq!(w.fake.lock().unwrap().budgets, ["3000"]);
+    let posts = w.posts();
+    w.root_uid.set(w.root_uid.get() + 1);
+    let (code, out) = w.program(&["limit", "sesn_01Done", "31"]);
+    assert!(
+        code != 0 && out.contains("must belong to root") && out.contains("chown root"),
+        "{out}"
+    );
+    w.root_uid.set(w.root_uid.get() - 1);
+    merge_config(&w.home, json!({"approve_command": null}));
+    let (code, out) = w.program(&["limit", "sesn_01Done", "32"]);
+    assert!(
+        code != 0 && out.contains("approve_command") && out.contains("typed yes is not accepted"),
+        "{out}"
+    );
+    assert_eq!(w.posts(), posts, "nothing more was sent");
 }

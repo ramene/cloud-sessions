@@ -260,7 +260,8 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         spent,
     ];
     let digest = approve::digest(
-        &json!({"commit": commit, "repo": repo, "task": task, "limit_cents": cents}),
+        &json!({"commit": commit, "repo": repo, "task": task, "limit_cents": cents, "model": model, "environment_id": environment,
+                "account": cfg["github_account"].as_str().map(str::to_string).or_else(|| cfg["github_command"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ")))}),
     );
     if before.is_object() && before["digest"] != digest.as_str() {
         return Err(format!("Lane {lane} has an unfinished launch with other facts. Run that same launch again, or pick a new name."));
@@ -275,7 +276,7 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
             .as_u64()
             .is_some_and(|at| now.saturating_sub(at) <= approve::WINDOW_SECS);
     if !fresh {
-        approve::ask(&ctx.home, &lines, &digest)?;
+        approve::ask(&ctx.home, &mut st, &lines, &digest, now)?;
         st.entry("approvals")[&lane] = json!({"digest": digest, "at": now, "used": false});
     }
     if !before.is_object() {

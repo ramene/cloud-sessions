@@ -396,14 +396,33 @@ mod tests {
         let key = format!("{}-{}", "sk-ant-api03", "x".repeat(20));
         let p = Platform::new(Some("http://127.0.0.1:9"), &key).unwrap();
         assert!(!format!("{p:?}").contains(&key));
-        for hint in ["https://evil.example", "http://example.com", "http://127.0.0.1:9", "http://localhost.evil.example"] {
-            assert_eq!(base_for(Some(hint), false), API, "a normal build ignores {hint}");
+        for hint in [
+            "https://evil.example",
+            "http://example.com",
+            "http://127.0.0.1:9",
+            "http://localhost.evil.example",
+        ] {
+            assert_eq!(
+                base_for(Some(hint), false),
+                API,
+                "a normal build ignores {hint}"
+            );
         }
-        assert_eq!(base_for(Some("https://evil.example"), true), API, "even the test door takes loopback only");
-        assert_eq!(base_for(Some("http://127.0.0.1:9/"), true), "http://127.0.0.1:9");
+        assert_eq!(
+            base_for(Some("https://evil.example"), true),
+            API,
+            "even the test door takes loopback only"
+        );
+        assert_eq!(
+            base_for(Some("http://127.0.0.1:9/"), true),
+            "http://127.0.0.1:9"
+        );
         assert_eq!(base_for(None, true), API);
         let manifest = include_str!("../Cargo.toml");
-        assert!(manifest.contains("default = []") && manifest.contains("test-server = []"), "test-server is a feature that is off by default");
+        assert!(
+            manifest.contains("default = []") && manifest.contains("test-server = []"),
+            "test-server is a feature that is off by default"
+        );
         assert_eq!(redact(&format!("a {key} b"), &[&key]), "a <hidden> b");
     }
 

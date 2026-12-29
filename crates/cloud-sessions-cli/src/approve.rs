@@ -1,8 +1,8 @@
 //! The person's approval for anything that spends or changes (`launch`, `limit`, `send` to an API session).
 //!
-//! With `approve_command` in the config, that program gets the plain lines and a sha256 over ALL the facts on stdin
-//! (the last line is `sha256 <hex>`); the action goes on only when it exits 0 and its last line of output is that same
-//! sha256. Without it, the person types yes at a real terminal; with no terminal the action is refused. No flag, no
+//! With `/etc/cloud-sessions/approver.pem` (root's, writable by nobody else), `approve_command` gets the plain lines and
+//! a sha256 over ALL the facts on stdin and must answer with a signature of that key (see `ask`). Without that file,
+//! the person types yes at a real terminal; with no terminal the action is refused. No flag, no
 //! argument and no MCP tool argument can stand in for the approval.
 use crate::{config, Result};
 use serde_json::Value;
@@ -89,9 +89,21 @@ pub fn run_program(argv: &[String], input: &str, timeout: Duration) -> Result<Ra
 }
 
 /// Ask the person to approve `lines` (the plain facts) bound to `digest`. Ok only for a yes to exactly this digest.
-pub fn ask(home: &Path, lines: &[String], digest: &str) -> Result<()> {
-    match config::argv(home, "approve_command")? {
-        Some(command) => {
+///
+/// With `/etc/cloud-sessions/approver.pem`: only `approve_command` counts, and only when its last lines are `at <unix
+/// time>` and `sig <base64>`, a signature by that key over this digest and time, made within ten minutes and not used
+/// before (each used digest with its time is kept in `st`; the caller saves it). Without the file: only a typed yes at a real terminal.
+pub fn ask(
+    home: &Path,
+    st: &mut crate::state::State,
+    lines: &[String],
+    digest: &str,
+    now: u64,
+) -> Result<()> {
+    use cloud_sessions_core::approval;
+    match approval::approver_key()? {
+        Some(key) => {
+            let command = config::argv(home, "approve_command")?.ok_or("The approver key /etc/cloud-sessions/approver.pem exists, so a typed yes is not accepted: set approve_command in the config to the program that signs approvals. Nothing was sent.")?;
             let input = format!("{}\nsha256 {digest}\n", lines.join("\n"));
             let ran = run_program(&command, &input, Duration::from_secs(WINDOW_SECS))
                 .map_err(|e| format!("No approval: {e} Nothing was sent."))?;
@@ -101,14 +113,35 @@ pub fn ask(home: &Path, lines: &[String], digest: &str) -> Result<()> {
                         .into(),
                 );
             }
-            if ran.stdout.trim().lines().last().map(str::trim) != Some(digest) {
-                return Err("The approval does not match these facts (another sha256 came back). Nothing was sent.".into());
+            let (at, signature) = approval::parse_answer(&ran.stdout).ok_or("The approval command did not give a signed approval (its last lines must be `at <unix time>` and `sig <base64>`). Nothing was sent.")?;
+            if now.abs_diff(at) > WINDOW_SECS {
+                return Err(
+                    "The approval is too old (more than ten minutes). Nothing was sent.".into(),
+                );
             }
+            if !approval::verify(&key, digest, at, &signature) {
+                return Err("The approval does not match these facts (no signature of the approver key over this sha256). Nothing was sent.".into());
+            }
+            let id = format!("{digest}:{at}");
+            if st.get("approvals_used")[&id].is_u64() {
+                return Err(
+                    "This approval was used already; each approval counts once. Nothing was sent."
+                        .into(),
+                );
+            }
+            let used = st.entry("approvals_used");
+            if let Some(map) = used.as_object_mut() {
+                map.retain(|_, t| {
+                    t.as_u64()
+                        .is_some_and(|t| now.saturating_sub(t) <= 24 * 3600)
+                });
+            }
+            st.entry("approvals_used")[&id] = serde_json::json!(now);
             Ok(())
         }
         None => {
             if !std::io::stdin().is_terminal() {
-                return Err("This needs the person's yes at a terminal, or an approve_command in the config. There is no terminal here, so nothing was sent.".into());
+                return Err("This needs the person's yes at a terminal (an approve_command counts only with a signing key in /etc/cloud-sessions/approver.pem). There is no terminal here, so nothing was sent.".into());
             }
             let mut err = std::io::stderr();
             let _ = write!(

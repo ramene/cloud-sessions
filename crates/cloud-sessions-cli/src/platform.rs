@@ -213,11 +213,15 @@ pub fn limit(ctx: &Ctx, args: &Args, id: &str) -> Result<Value> {
             platform::dollars(cents - used)
         ),
     ];
+    let mut st = state::load(&ctx.home);
     approve::ask(
         &ctx.home,
+        &mut st,
         &lines,
         &approve::digest(&json!({"action": "limit", "session": id, "limit_cents": cents})),
+        (ctx.now)(),
     )?;
+    state::save(&ctx.home, &st)?;
     client.set_budget(id, cents)?;
     Ok(
         json!({"ok": true, "session_id": id, "limit": platform::dollars(cents), "used": platform::dollars(used), "url": platform::session_url(id)}),
@@ -254,12 +258,14 @@ pub fn send(ctx: &Ctx, args: &Args, id: &str, stdin: &mut dyn std::io::Read) -> 
             cost_line(&session)
         ),
     ];
+    let mut st = state::load(&ctx.home);
     approve::ask(
         &ctx.home,
+        &mut st,
         &lines,
         &approve::digest(&json!({"action": "send", "session": id, "message": message})),
+        (ctx.now)(),
     )?;
-    let mut st = state::load(&ctx.home);
     st.admit_send(id, (ctx.now)())?;
     state::save(&ctx.home, &st)?;
     client.send_message(id, &message)?;

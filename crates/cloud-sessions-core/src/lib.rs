@@ -25,6 +25,7 @@ mod version_const {
 }
 
 pub mod api;
+pub mod approval;
 pub mod cast;
 pub mod endcard;
 pub mod cli;

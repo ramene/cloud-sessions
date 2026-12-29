@@ -18,6 +18,14 @@ link) goes to the Claude Platform API (Managed Agents); everything else goes whe
 | page for a person | `https://claude.ai/code/<id>` | `https://platform.claude.com/workspaces/default/sessions/<id>` |
 | MCP | `cloud_list`, `cloud_events`, `cloud_report`, `cloud_start`, `cloud_send`, … | `cloud_list`, `cloud_events`, `cloud_report`, `cloud_launch` (asks only); `cloud_limit` and `cloud_send` only with `mcp_spending_tools: true` |
 
+## Where the key goes, and who approves
+
+- In a normal build the `sesn_…` road always talks to `https://api.anthropic.com`, without a proxy from the environment.
+  `CLOUD_SESSIONS_API` and every config are ignored on this road; only a build with the off-by-default cargo feature
+  `test-server` (the integration tests turn it on) can point it at a loopback fake server.
+- Spending or changing needs the person: a signature of the key in `/etc/cloud-sessions/approver.pem` when that file
+  exists, else a typed yes at a real terminal. Details and limits: docs/for-guards.md.
+
 ## What is proven, and against what
 
 No call to the Claude Platform API was made by this program while it was built (no key). Its code is proven only
