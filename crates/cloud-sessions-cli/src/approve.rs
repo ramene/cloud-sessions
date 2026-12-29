@@ -17,7 +17,10 @@ pub const WINDOW_SECS: u64 = 600;
 
 /// sha256 (hex) over the facts as canonical JSON (keys sorted).
 pub fn digest(facts: &Value) -> String {
-    Sha256::digest(facts.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(facts.to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// What a finished program said.
@@ -29,8 +32,16 @@ pub struct Ran {
 
 /// Run `argv` without a shell, give it `input` on stdin, and wait at most `timeout`. Outputs are capped at 1 MB.
 pub fn run_program(argv: &[String], input: &str, timeout: Duration) -> Result<Ran> {
-    let (program, rest) = argv.split_first().ok_or("The command in the config is empty.")?;
-    let mut child = Command::new(program).args(rest).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| format!("Could not start {program}."))?;
+    let (program, rest) = argv
+        .split_first()
+        .ok_or("The command in the config is empty.")?;
+    let mut child = Command::new(program)
+        .args(rest)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| format!("Could not start {program}."))?;
     let mut stdin = child.stdin.take().ok_or("No input pipe.")?;
     let input = input.to_string();
     let writer = std::thread::spawn(move || {
@@ -45,8 +56,18 @@ pub fn run_program(argv: &[String], input: &str, timeout: Duration) -> Result<Ra
             String::from_utf8_lossy(&bytes).to_string()
         })
     };
-    let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
@@ -60,7 +81,11 @@ pub fn run_program(argv: &[String], input: &str, timeout: Duration) -> Result<Ra
         }
     };
     let _ = writer.join();
-    Ok(Ran { code: status.code(), stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+    Ok(Ran {
+        code: status.code(),
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
 }
 
 /// Ask the person to approve `lines` (the plain facts) bound to `digest`. Ok only for a yes to exactly this digest.
@@ -68,9 +93,13 @@ pub fn ask(home: &Path, lines: &[String], digest: &str) -> Result<()> {
     match config::argv(home, "approve_command")? {
         Some(command) => {
             let input = format!("{}\nsha256 {digest}\n", lines.join("\n"));
-            let ran = run_program(&command, &input, Duration::from_secs(WINDOW_SECS)).map_err(|e| format!("No approval: {e} Nothing was sent."))?;
+            let ran = run_program(&command, &input, Duration::from_secs(WINDOW_SECS))
+                .map_err(|e| format!("No approval: {e} Nothing was sent."))?;
             if ran.code != Some(0) {
-                return Err("The person did not approve (the approval command said no). Nothing was sent.".into());
+                return Err(
+                    "The person did not approve (the approval command said no). Nothing was sent."
+                        .into(),
+                );
             }
             if ran.stdout.trim().lines().last().map(str::trim) != Some(digest) {
                 return Err("The approval does not match these facts (another sha256 came back). Nothing was sent.".into());
@@ -82,11 +111,21 @@ pub fn ask(home: &Path, lines: &[String], digest: &str) -> Result<()> {
                 return Err("This needs the person's yes at a terminal, or an approve_command in the config. There is no terminal here, so nothing was sent.".into());
             }
             let mut err = std::io::stderr();
-            let _ = write!(err, "{}\nsha256 {digest}\nType yes to go on: ", lines.join("\n"));
+            let _ = write!(
+                err,
+                "{}\nsha256 {digest}\nType yes to go on: ",
+                lines.join("\n")
+            );
             let _ = err.flush();
             let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
-            if answer.trim() == "yes" { Ok(()) } else { Err("Not approved (you did not type yes). Nothing was sent.".into()) }
+            std::io::stdin()
+                .read_line(&mut answer)
+                .map_err(|e| e.to_string())?;
+            if answer.trim() == "yes" {
+                Ok(())
+            } else {
+                Err("Not approved (you did not type yes). Nothing was sent.".into())
+            }
         }
     }
 }

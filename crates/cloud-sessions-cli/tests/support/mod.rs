@@ -16,7 +16,10 @@ pub struct Request {
 }
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 pub type Seen = Arc<Mutex<Vec<Request>>>;
@@ -51,10 +54,19 @@ pub fn serve(route: impl Fn(&Request) -> Answer + Send + 'static) -> (String, Se
                     headers.push((n.trim().to_ascii_lowercase(), v.trim().to_string()));
                 }
             }
-            let len: usize = headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+            let len: usize = headers
+                .iter()
+                .find(|(k, _)| k == "content-length")
+                .and_then(|(_, v)| v.parse().ok())
+                .unwrap_or(0);
             let mut body = vec![0u8; len];
             reader.read_exact(&mut body).unwrap();
-            let request = Request { method, path, headers, body: String::from_utf8_lossy(&body).to_string() };
+            let request = Request {
+                method,
+                path,
+                headers,
+                body: String::from_utf8_lossy(&body).to_string(),
+            };
             let (status, answer) = route(&request);
             log.lock().unwrap().push(request);
             if status == 0 {
@@ -69,7 +81,11 @@ pub fn serve(route: impl Fn(&Request) -> Answer + Send + 'static) -> (String, Se
 
 pub fn scratch(name: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!("cs-api-{name}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    let dir = std::env::temp_dir().join(format!(
+        "cs-api-{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -77,7 +93,10 @@ pub fn scratch(name: &str) -> PathBuf {
 
 /// A key-shaped string made at run time, so no fixture holds one.
 pub fn runtime_key() -> String {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     format!("{}-{}-{:x}{:x}", "sk-ant", "api03", n, std::process::id())
 }
 /// True when a text holds anything key-shaped (or the key itself).
@@ -96,7 +115,10 @@ pub fn with_key(home: &Path, mode: u32) -> String {
 }
 pub fn merge_config(home: &Path, add: serde_json::Value) {
     let path = home.join("config.json");
-    let mut config: serde_json::Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::json!({}));
+    let mut config: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::json!({}));
     for (k, v) in add.as_object().unwrap() {
         config[k] = v.clone();
     }

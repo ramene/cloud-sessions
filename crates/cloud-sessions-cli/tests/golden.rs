@@ -34,7 +34,11 @@ fn mock() -> String {
                 "/v1/code/sessions?trigger_id=trig_g" => (200, json!({"data": [{"id": "cse_01Run0", "title": "run", "status": "completed", "created_at": "2026-11-07T03:00:00Z"}]}).to_string()),
                 _ => (404, r#"{"error":"nope"}"#.to_string()),
             };
-            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
         }
     });
     base
@@ -47,7 +51,15 @@ fn home() -> PathBuf {
     dir
 }
 fn ctx(home: &Path, api: &str) -> Ctx {
-    Ctx { home: home.into(), claude: None, api: Some(api.into()), token: Box::new(|| Ok("sk-ant-oat-test".into())), now: || 1_800_000_000, repos: vec![], daily_cap: 5 }
+    Ctx {
+        home: home.into(),
+        claude: None,
+        api: Some(api.into()),
+        token: Box::new(|| Ok("sk-ant-oat-test".into())),
+        now: || 1_800_000_000,
+        repos: vec![],
+        daily_cap: 5,
+    }
 }
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -67,35 +79,106 @@ fn old_verbs_answer_byte_for_byte_as_in_0_2_5() {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut put = |name: &str, text: String| out.push((name.to_string(), text));
     put("events", answer(&c, "events", &["session_01Gold12345"]));
-    put("events_after", answer(&c, "events", &["https://claude.ai/code/session_01Gold12345", "--after", "e1"]));
-    put("events_raw", answer(&c, "events", &["session_01Gold12345", "--raw"]));
+    put(
+        "events_after",
+        answer(
+            &c,
+            "events",
+            &[
+                "https://claude.ai/code/session_01Gold12345",
+                "--after",
+                "e1",
+            ],
+        ),
+    );
+    put(
+        "events_raw",
+        answer(&c, "events", &["session_01Gold12345", "--raw"]),
+    );
     put("events_401", answer(&c, "events", &["session_01Denied999"]));
     put("events_404", answer(&c, "events", &["session_01Missing99"]));
     put("events_bad_id", answer(&c, "events", &["../etc"]));
     put("list_no_login", answer(&c, "list", &[]));
-    put("track", answer(&c, "track", &["session_01Gold12345", "--title", "Gold", "--repo", "acme/widgets"]));
+    put(
+        "track",
+        answer(
+            &c,
+            "track",
+            &[
+                "session_01Gold12345",
+                "--title",
+                "Gold",
+                "--repo",
+                "acme/widgets",
+            ],
+        ),
+    );
     put("list_tracked", answer(&c, "list", &["--tracked"]));
     std::fs::write(home.join("claude-login-consent"), "allowed\n").unwrap();
     put("list_account", answer(&c, "list", &[]));
-    put("list_text", cloud_sessions_cli::list_text(&run(&c, "list", &[], &mut std::io::empty()).unwrap()));
+    put(
+        "list_text",
+        cloud_sessions_cli::list_text(&run(&c, "list", &[], &mut std::io::empty()).unwrap()),
+    );
     put("routines", answer(&c, "routines", &[]));
-    put("mark", answer(&c, "mark", &["session_01Gold12345", "--seen", "2026-01-01T00:00:00Z"]));
+    put(
+        "mark",
+        answer(
+            &c,
+            "mark",
+            &["session_01Gold12345", "--seen", "2026-01-01T00:00:00Z"],
+        ),
+    );
     put("untrack", answer(&c, "untrack", &["session_01Gold12345"]));
-    put("start_no_allowlist", answer(&c, "start", &["--dir", "/nonexistent", "--prompt", "x"]));
-    put("send_empty", answer(&c, "send", &["session_01Gold12345", "--message", ""]));
+    put(
+        "start_no_allowlist",
+        answer(&c, "start", &["--dir", "/nonexistent", "--prompt", "x"]),
+    );
+    put(
+        "send_empty",
+        answer(&c, "send", &["session_01Gold12345", "--message", ""]),
+    );
     put("unknown_verb", answer(&c, "frobnicate", &[]));
-    put("unknown_flag", answer(&c, "events", &["session_01Gold12345", "--nope"]));
+    put(
+        "unknown_flag",
+        answer(&c, "events", &["session_01Gold12345", "--nope"]),
+    );
     let mut lines = Vec::new();
-    let end = watch(&c, &args(&["session_01Gold12345", "--interval", "1", "--max-seconds", "5"]), &mut |v| lines.push(v.to_string())).unwrap();
+    let end = watch(
+        &c,
+        &args(&[
+            "session_01Gold12345",
+            "--interval",
+            "1",
+            "--max-seconds",
+            "5",
+        ]),
+        &mut |v| lines.push(v.to_string()),
+    )
+    .unwrap();
     lines.push(end.to_string());
     put("watch", lines.join("\n"));
     let reply = mcp::handle(&c, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "cloud_events", "arguments": {"session": "session_01Gold12345"}}})).unwrap();
     put("mcp_cloud_events", reply.to_string());
     let reply = mcp::handle(&c, &json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "cloud_list", "arguments": {"tracked": true}}})).unwrap();
     put("mcp_cloud_list_tracked", reply.to_string());
-    let status = cloud_sessions_cli::auth::auth(&home, &args(&["status"]), &mut std::io::empty(), false, &mut std::io::sink()).unwrap();
+    let status = cloud_sessions_cli::auth::auth(
+        &home,
+        &args(&["status"]),
+        &mut std::io::empty(),
+        false,
+        &mut std::io::sink(),
+    )
+    .unwrap();
     put("auth_status", status.to_string());
-    let refused = cloud_sessions_cli::auth::auth(&home, &args(&["use-claude-login"]), &mut std::io::empty(), false, &mut std::io::sink()).unwrap_err();
+    let refused = cloud_sessions_cli::auth::auth(
+        &home,
+        &args(&["use-claude-login"]),
+        &mut std::io::empty(),
+        false,
+        &mut std::io::sink(),
+    )
+    .unwrap_err();
     put("auth_use_claude_login_no_tty", refused);
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden");
@@ -109,7 +192,8 @@ fn old_verbs_answer_byte_for_byte_as_in_0_2_5() {
         if record {
             std::fs::write(&file, &text).unwrap();
         } else {
-            let want = std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("missing golden {name}"));
+            let want =
+                std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("missing golden {name}"));
             assert_eq!(text, want, "{name} changed");
         }
     }
