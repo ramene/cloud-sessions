@@ -113,10 +113,13 @@ fn world(name: &str) -> World {
     let dir = scratch(name);
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
+    // A short path (gpg-agent sockets have a length limit), unique per test in this process.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let gnupg = PathBuf::from(format!(
-        "/tmp/csg{}{}",
+        "/tmp/csg{}-{}-{}",
         std::process::id(),
-        name.len() * 7 + name.bytes().map(|b| b as usize).sum::<usize>()
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+        name.len()
     ));
     let _ = std::fs::remove_dir_all(&gnupg);
     std::fs::create_dir_all(&gnupg).unwrap();
