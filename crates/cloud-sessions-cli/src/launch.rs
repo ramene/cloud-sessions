@@ -199,6 +199,13 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
     let cfg = config::load(&ctx.home)?;
     let model = cfg["agent_model"].as_str().filter(|m| !m.is_empty()).map(str::to_string)
         .ok_or("No agent model is set: put agent_model in the config (for example \"claude-opus-5-5\"); launch has none built in. Nothing was sent.")?;
+    // The effort of the model (low, medium, high, xhigh, max); none set = the API's own default.
+    let effort = match cfg["agent_effort"].as_str() {
+        None => None,
+        Some(e) if ["low", "medium", "high", "xhigh", "max"].contains(&e) => Some(e.to_string()),
+        Some(e) => return Err(format!("agent_effort in the config is {e:?}; it must be low, medium, high, xhigh or max. Nothing was sent.")),
+    };
+    let model_said = format!("{model}{}", effort.as_deref().map(|e| format!(", effort {e}")).unwrap_or_default());
     let environment = cfg["environment_id"].as_str().filter(|e| !e.is_empty()).map(str::to_string)
         .ok_or("No environment is set: put environment_id (env_…) in the config; launch does not make one. Nothing was sent.")?;
 
@@ -254,13 +261,13 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         .unwrap_or_default();
     let lines = vec![
         format!("Code: lane {lane}, {source_name} at commit {commit} ({files} files)."),
-        format!("To: the PRIVATE GitHub repository {repo}, branch main, fast-forward only (made private if missing)."),
+        format!("To: the PRIVATE GitHub repository {repo}, branch main, fast-forward only (made private if missing). Model: {model_said}."),
         format!("Task: {}", events::one_line(task.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 120)),
         format!("Limit: {} in total for one new Claude Platform API session.", platform::dollars(cents)),
         spent,
     ];
     let digest = approve::digest(
-        &json!({"commit": commit, "repo": repo, "task": task, "limit_cents": cents, "model": model, "environment_id": environment,
+        &json!({"commit": commit, "repo": repo, "task": task, "limit_cents": cents, "model": model_said, "environment_id": environment,
                 "account": cfg["github_account"].as_str().map(str::to_string).or_else(|| cfg["github_command"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ")))}),
     );
     if before.is_object() && before["digest"] != digest.as_str() {
@@ -340,11 +347,13 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         save(ctx, &st)?;
     }
 
+    // One agent per repository, model and effort: another model in the config never runs under an old agent.
+    let agent_key = format!("{repo} {model_said}");
     // d. The agent (kept per repository), the session with its limit, the task.
-    let agent = match st.get("agents")[&repo].as_str() {
+    let agent = match st.get("agents")[&agent_key].as_str() {
         Some(id) => id.to_string(),
         None => {
-            let made = client.create("/v1/agents", &json!({"name": format!("cloud-sessions {repo}"), "model": model,
+            let made = client.create("/v1/agents", &json!({"name": format!("cloud-sessions {repo}"), "model": match &effort { Some(e) => json!({"id": model, "effort": e}), None => json!(model) },
                 "system": "You work in the GitHub repository mounted in this session. Do the task in the first message. End your last message with one line that starts with VERDICT: PASS, VERDICT: PARTIAL or VERDICT: FAIL.",
                 "tools": [{"type": "agent_toolset_20260401", "default_config": {"permission_policy": {"type": "always_allow"}},
                            "configs": [{"name": "web_fetch", "enabled": false}, {"name": "web_search", "enabled": false}]}]}), &[])?;
@@ -352,7 +361,7 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
                 .as_str()
                 .ok_or("The API made an agent without an id.")?
                 .to_string();
-            st.entry("agents")[&repo] = json!(id);
+            st.entry("agents")[&agent_key] = json!(id);
             save(ctx, &st)?;
             id
         }
