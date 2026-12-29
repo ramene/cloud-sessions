@@ -19,6 +19,10 @@ cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.3.0" }
 serde_json = "1"
 sha2 = "0.10"
 
+[dev-dependencies]
+# The integration tests (and the program they run) talk to a loopback fake server through this feature only.
+cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.3.0", features = ["test-server"] }
+
 # The system keychain on macOS and Windows only. On Linux a Secret Service client would link libdbus at runtime,
 # which users must not need, so Linux keeps a token in a private 0600 file instead.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]

@@ -190,13 +190,20 @@ pub struct Platform {
     key: ApiKey,
 }
 
+/// The address of this road. In a normal build it is always `https://api.anthropic.com`: no variable, config or
+/// argument moves it, a loopback address neither. Only a build with the `test-server` feature (off by default; the
+/// integration tests turn it on) may point it at a loopback fake server.
+pub fn base_for(hint: Option<&str>, test_server: bool) -> String {
+    match hint.map(|h| h.trim_end_matches('/')) {
+        Some(h) if test_server && loopback(h) => h.to_string(),
+        _ => API.to_string(),
+    }
+}
+
 impl Platform {
-    /// `base` is HTTPS (default `https://api.anthropic.com`); plain HTTP only for a loopback test server.
-    pub fn new(base: Option<&str>, key: &str) -> Result<Self> {
-        let base = base.unwrap_or(API).trim_end_matches('/').to_string();
-        if !(base.starts_with("https://") || loopback(&base)) {
-            return Err("The API address must be https.".into());
-        }
+    /// `hint` (`CLOUD_SESSIONS_API`) is ignored unless this build has the `test-server` feature; see `base_for`.
+    pub fn new(hint: Option<&str>, key: &str) -> Result<Self> {
+        let base = base_for(hint, cfg!(feature = "test-server"));
         let key = key.trim();
         if key.is_empty()
             || key.len() > 4096
@@ -211,14 +218,12 @@ impl Platform {
     }
 
     fn agent(&self) -> ureq::Agent {
-        let mut builder = ureq::AgentBuilder::new()
+        let builder = ureq::AgentBuilder::new()
             .redirects(0)
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .user_agent(&format!("cloud-sessions-core/{}", crate::VERSION));
-        if !loopback(&self.base) {
-            builder = builder.try_proxy_from_env(true);
-        }
+        // No proxy from the environment on this road: the key goes straight to the API.
         builder.build()
     }
 
@@ -391,7 +396,14 @@ mod tests {
         let key = format!("{}-{}", "sk-ant-api03", "x".repeat(20));
         let p = Platform::new(Some("http://127.0.0.1:9"), &key).unwrap();
         assert!(!format!("{p:?}").contains(&key));
-        assert!(Platform::new(Some("http://example.com"), &key).is_err());
+        for hint in ["https://evil.example", "http://example.com", "http://127.0.0.1:9", "http://localhost.evil.example"] {
+            assert_eq!(base_for(Some(hint), false), API, "a normal build ignores {hint}");
+        }
+        assert_eq!(base_for(Some("https://evil.example"), true), API, "even the test door takes loopback only");
+        assert_eq!(base_for(Some("http://127.0.0.1:9/"), true), "http://127.0.0.1:9");
+        assert_eq!(base_for(None, true), API);
+        let manifest = include_str!("../Cargo.toml");
+        assert!(manifest.contains("default = []") && manifest.contains("test-server = []"), "test-server is a feature that is off by default");
         assert_eq!(redact(&format!("a {key} b"), &[&key]), "a <hidden> b");
     }
 

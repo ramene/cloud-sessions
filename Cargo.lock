@@ -77,8 +77,10 @@ dependencies = [
 name = "cloud-sessions-core"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "libc",
  "portable-pty",
+ "ring",
  "serde",
  "serde_json",
  "ureq",

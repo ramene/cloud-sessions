@@ -10,7 +10,15 @@ readme = "README.md"
 keywords = ["claude", "claude-code", "agents", "cli", "sessions"]
 categories = ["command-line-utilities", "development-tools"]
 
+[features]
+default = []
+# Lets the tests point the Claude Platform API road at a loopback fake server and the approver key at a test file.
+# Off by default: a normal build has neither door.
+test-server = []
+
 [dependencies]
+base64 = "0.22"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9"
