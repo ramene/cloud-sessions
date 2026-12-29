@@ -403,8 +403,7 @@ fn a_launch_survives_a_crash_after_each_step_and_nothing_is_doubled() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|r| r.method == "POST" && r.path == "/v1/sessions")
-        .last()
+        .rfind(|r| r.method == "POST" && r.path == "/v1/sessions")
         .map(|r| serde_json::from_str::<Value>(&r.body).unwrap())
         .unwrap();
     assert_eq!(
