@@ -1,0 +1,1 @@
+{"fallback":null,"hint":"To see the sessions and routines of your account here, allow the Claude Code login once in a terminal: cloud-sessions auth use-claude-login (asks for a typed yes). Until then this list shows only the sessions tracked on this computer.","ok":true,"routines":[],"sessions":[],"tracked":[],"view":"tracked"}

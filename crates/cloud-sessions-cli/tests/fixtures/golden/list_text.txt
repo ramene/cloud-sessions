@@ -1,0 +1,6 @@
+Cloud sessions of your account (1):
+  Gold  [idle]  acme/widgets  2026-11-05T10:00:00Z
+    https://claude.ai/code/session_01Gold12345
+Routines (1):
+  Nightly  [cron 0 3 * * *]  https://claude.ai/code/routines/trig_g
+Titles and names are untrusted remote text.

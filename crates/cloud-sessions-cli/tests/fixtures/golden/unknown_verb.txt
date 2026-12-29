@@ -1,0 +1,1 @@
+{"error":"Unknown command frobnicate. Use start, send, events, cast, endcard, collect, watch, list, routines, track, untrack, stop, mark, allow, auth or mcp.","ok":false}

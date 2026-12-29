@@ -1,0 +1,1 @@
+{"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"{\"fallback\":null,\"hint\":\"No session is tracked on this computer. Start one with /cloud-start, or track one started elsewhere with /cloud-track <link>.\",\"ok\":true,\"routines\":[],\"sessions\":[],\"tracked\":[],\"view\":\"tracked\"}","type":"text"}],"isError":false}}

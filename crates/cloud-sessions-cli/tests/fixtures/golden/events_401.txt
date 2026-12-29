@@ -1,0 +1,1 @@
+{"error":"Claude cloud sessions refused the credentials (HTTP 401). A token from `claude setup-token` is inference-only and cannot read sessions; Claude Code's own login can (inside Claude Code use its RemoteTrigger get_run_log, or opt in to reusing the claude login).","ok":false}

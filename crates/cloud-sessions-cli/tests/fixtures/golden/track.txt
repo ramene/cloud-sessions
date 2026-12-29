@@ -1,0 +1,1 @@
+{"added":["session_01Gold12345"],"already_tracked":[],"ok":true,"tracked":[{"last_seen":null,"repo":"acme/widgets","session_id":"session_01Gold12345","started_at":1800000000,"title":"Gold","url":"https://claude.ai/code/session_01Gold12345"}]}

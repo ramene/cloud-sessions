@@ -1,0 +1,1 @@
+{"claude_login_allowed":true,"keychain":false,"note":"Values are never shown. A `claude setup-token` token cannot read sessions.","ok":true,"token_file":false}

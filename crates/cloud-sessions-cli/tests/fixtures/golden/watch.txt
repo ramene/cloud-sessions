@@ -1,0 +1,4 @@
+{"event":{"at":null,"id":"e1","kind":"user","text":"Fix it","user":true},"untrusted":true}
+{"event":{"at":1793872800000,"id":"e2","kind":"assistant","text":"Done. VERDICT: PASS","user":false},"untrusted":true}
+{"event":{"at":null,"id":"e3","kind":"result","text":"· result: PR opened","user":false},"untrusted":true}
+{"cursor":"e3","done":true,"events":3,"ok":true,"reason":"finished"}

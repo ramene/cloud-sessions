@@ -1,0 +1,1 @@
+Allowing this needs you at a terminal: run `cloud-sessions auth use-claude-login` yourself and answer the question. It cannot be granted by a script, a flag or a tool call.

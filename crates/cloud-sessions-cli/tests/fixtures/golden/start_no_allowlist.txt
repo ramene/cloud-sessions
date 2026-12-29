@@ -1,0 +1,1 @@
+{"error":"No repository is allowed yet. In Claude Code, run /cloud-allow in this repository (or set CLOUD_SESSIONS_REPOS=owner/name).","ok":false}
