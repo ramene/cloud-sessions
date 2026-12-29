@@ -3,9 +3,9 @@
 The Cloud sessions mod (`cloud-sessions-core`, the `cloud-sessions` CLI and the Claude Code plugin) is versioned
 together and released on tags named `cloud-sessions-vX.Y.Z`.
 
-## 0.3.0
+## 0.2.6
 
-Lane MOD1: one mod reads both kinds of cloud session, claude.ai/code sessions and Claude Platform API (Managed Agents) sessions (ids `sesn_…`). One list, the same verbs; the id decides the road.
+One mod reads both kinds of cloud session, claude.ai/code sessions and Claude Platform API (Managed Agents) sessions (ids `sesn_…`). One list, the same verbs; the id decides the road.
 
 - API key: from a file named by `cloud-sessions auth set-api-key-file <path>` (typed at a terminal, with a typed yes); the file must be the user's with mode 600 or 400, else refused with the fix. Never from an argument or the environment alone; never printed, logged or in an error. `auth api-key-status`, `auth clear-api-key-file`. Off until set.
 - Reading, free: `list` shows API sessions in the same table (cost used / limit in dollars); `events <sesn_…>` with a cursor (pages are read only until the cursor); new verb `report <session>` for both kinds (last message whole, stop reason, VERDICT line, cost, time); `watch <sesn_…>` ends at idle or terminated and prints the report. New MCP tool `cloud_report`.
@@ -16,7 +16,7 @@ Lane MOD1: one mod reads both kinds of cloud session, claude.ai/code sessions an
 - `launch` uses the request shapes the owner saw on the real API on 2026-12-28; `agent_model` and `environment_id` come from the config (none built in); a push uses `git -c http.postBuffer=157286400` for that command only; github-delegate's own lines are never taken as output.
 - cargo deny: url 2.5.9 and serde_json 1.0.157 (RUSTSEC-2026-0592, -0649, -0650, -0659); chrono (unmaintained, RUSTSEC-2026-0543, no fixed version) is replaced by a small RFC 3339 parser on the standard library; one licence exception for webpki-roots (CDLA-Permissive-2.0, every version; look again 2027-06-30).
 - Review fixes: the `sesn_…` road is fixed to `https://api.anthropic.com` with no proxy (a loopback fake server only with the off-by-default `test-server` feature); approvals count only as an ECDSA P-256 signature by `/etc/cloud-sessions/approver.pem` (root's), within ten minutes, once each; with that file a typed yes is no longer accepted. Verified with ring, already in the tree.
-- Not called by this program against the real API (no key was available): see docs/two-roads.md for what is proven only against the fake server and what is still UNVERIFIED.
+- Used against the real API so far: `launch` and `report`. What is proven only against the fake server is listed in docs/two-roads.md.
 
 ## 0.2.5
 

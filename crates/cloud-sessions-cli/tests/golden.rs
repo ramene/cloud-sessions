@@ -1,4 +1,4 @@
-//! The verbs that worked before 0.3.0 answer byte for byte as they did (outputs recorded from 0.2.5 into
+//! The verbs that worked before 0.2.6 answer byte for byte as they did (outputs recorded from 0.2.5 into
 //! tests/fixtures/golden/). A loopback mock of the claude.ai road; no network, no keychain, no real token.
 //! Record again (only on purpose) with `GOLDEN_RECORD=1 cargo test --test golden`.
 use cloud_sessions_cli::{mcp, run, watch, Ctx};

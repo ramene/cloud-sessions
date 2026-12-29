@@ -50,7 +50,7 @@ Optional: `CLOUD_SESSIONS_DAILY_CAP` (default 5 starts a day). More: `docs/CLOUD
 
 ## Claude Platform API sessions (`sesn_…`)
 
-From 0.3.0 the same verbs also read Claude Platform API (Managed Agents) sessions: the id decides the road. It is off
+From 0.2.6 the same verbs also read Claude Platform API (Managed Agents) sessions: the id decides the road. It is off
 until you name a key file yourself, at a terminal: `cloud-sessions auth set-api-key-file <path>` (the file must be
 yours with mode 600 or 400; the key is never printed). Reading (`/cloud-list`, `/cloud-read`, `/cloud-watch`,
 `/cloud-report`) is free. `/cloud-launch`, `/cloud-limit` and sending into an API session ask for your approval each

@@ -6,11 +6,11 @@
     "url": "https://github.com/ramene/cloud-sessions",
     "source": "github"
   },
-  "version": "0.3.0",
+  "version": "0.2.6",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/ramene/cloud-sessions:0.3.0",
+      "identifier": "ghcr.io/ramene/cloud-sessions:0.2.6",
       "transport": {
         "type": "stdio"
       }

@@ -261,7 +261,7 @@ cloud-sessions mcp                                        # MCP server over stdi
 
 MCP tools: `cloud_start`, `cloud_send`, `cloud_events`, `cloud_track`, `cloud_untrack`, `cloud_list`, `cloud_routines`, `cloud_report`, `cloud_launch` (and `cloud_limit` only with `mcp_spending_tools`). Claude Code asks before it calls a tool that is not pre-approved; do not pre-approve `cloud_start` or `cloud_send`. The server is off by default; copy `claude-mod/cloud-sessions/extras/mcp.json` into your MCP settings to enable it. There is no MCP tool for `collect`, `cast` or `stop`.
 
-## Claude Platform API sessions (from 0.3.0)
+## Claude Platform API sessions (from 0.2.6)
 
 One mod, one list, the same verbs: an id that begins with `sesn_` (or a `https://platform.claude.com/…/sessions/sesn_…`
 link) is a Claude Platform API (Managed Agents) session and goes to `https://api.anthropic.com/v1/sessions…`; every other

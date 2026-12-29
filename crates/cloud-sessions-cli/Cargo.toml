@@ -1,6 +1,6 @@
 [package]
 name = "cloud-sessions-cli"
-version = "0.3.0"
+version = "0.2.6"
 edition = "2021"
 description = "cloud-sessions: start, send, events, watch and list for Claude Code cloud sessions (JSON output), plus an MCP server."
 license = "MIT"
@@ -15,13 +15,13 @@ name = "cloud-sessions"
 path = "src/main.rs"
 
 [dependencies]
-cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.3.0" }
+cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.2.6" }
 serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
 # The integration tests (and the program they run) talk to a loopback fake server through this feature only.
-cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.3.0", features = ["test-server"] }
+cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.2.6", features = ["test-server"] }
 
 # The system keychain on macOS and Windows only. On Linux a Secret Service client would link libdbus at runtime,
 # which users must not need, so Linux keeps a token in a private 0600 file instead.
