@@ -45,7 +45,7 @@ pub fn approver_key() -> Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(format!("{shown} could not be read.")),
     };
-    let mend = format!("{shown} and its folder must belong to root and be writable by nobody else: run `sudo chown root:root {dir} {shown} && sudo chmod 755 {dir} && sudo chmod 644 {shown}`. Nothing was sent.");
+    let mend = format!("{shown} and its folder must belong to root and be writable by nobody else: run `sudo chown 0:0 {dir} {shown} && sudo chmod 755 {dir} && sudo chmod 644 {shown}`. Nothing was sent.");
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -96,9 +96,47 @@ pub fn parse_answer(stdout: &str) -> Option<(u64, Vec<u8>)> {
     Some((at, sig))
 }
 
-/// True only for a signature by `key` over `message(digest, at)`.
+/// The same approval in the shape the owner's phone and watch sign: `verum-approve main <40 hex> <40 hex>` and a
+/// newline. The 80 places hold the WHOLE sha256 of `message(digest, at)` (64 hex) and then 16 zeros, so this signature
+/// covers the same facts and the same time; a gate approval (two git ids) never has that value.
+pub fn watch_message(digest: &str, at: u64) -> String {
+    let hash = ring::digest::digest(&ring::digest::SHA256, message(digest, at).as_bytes());
+    let hex: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("verum-approve main {} {}{}\n", &hex[..40], &hex[40..], "0".repeat(16))
+}
+
+/// True only for a signature by `key` over `message(digest, at)` or over `watch_message(digest, at)`.
 pub fn verify(key: &[u8], digest: &str, at: u64, signature: &[u8]) -> bool {
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, key)
-        .verify(message(digest, at).as_bytes(), signature)
-        .is_ok()
+    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, key);
+    [message(digest, at), watch_message(digest, at)]
+        .iter()
+        .any(|text| key.verify(text.as_bytes(), signature).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+
+    #[test]
+    fn a_watch_signature_counts_for_exactly_its_facts_and_time() {
+        let rng = ring::rand::SystemRandom::new();
+        let pair = |doc: &[u8]| EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, doc, &rng).unwrap();
+        let new = || EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let (mine, other) = (new(), new());
+        let (mine, other) = (pair(mine.as_ref()), pair(other.as_ref()));
+        let key = mine.public_key().as_ref().to_vec();
+        let digest = "a".repeat(64);
+        let text = watch_message(&digest, 100);
+        assert_eq!(text.len(), "verum-approve main ".len() + 40 + 1 + 40 + 1);
+        let sig = mine.sign(&rng, text.as_bytes()).unwrap();
+        assert!(verify(&key, &digest, 100, sig.as_ref()));
+        assert!(!verify(&key, &digest, 101, sig.as_ref()), "another time");
+        assert!(!verify(&key, &"b".repeat(64), 100, sig.as_ref()), "other facts");
+        let foreign = other.sign(&rng, text.as_bytes()).unwrap();
+        assert!(!verify(&key, &digest, 100, foreign.as_ref()), "another key");
+        let gate = format!("verum-approve main {} {}\n", "c".repeat(40), "d".repeat(40));
+        let gate = mine.sign(&rng, gate.as_bytes()).unwrap();
+        assert!(!verify(&key, &digest, 100, gate.as_ref()), "an approval of the gate is not one of ours");
+    }
 }
