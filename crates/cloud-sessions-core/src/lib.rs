@@ -7,6 +7,7 @@
 //! * [`events`]: turns the condensed event log into clean, bounded, untrusted text entries.
 //! * [`cast`]: events as an asciicast v2 recording.
 //! * [`credentials`]: token-file and opt-in Claude-login credential readers (never printed, never stored).
+//! * [`platform`]: the Claude Platform API road (Managed Agents sessions, `sesn_…` ids) with an API key the caller reads.
 //! * [`policy`]: repository allowlist, session-id validation, send rate limit.
 //!
 //! Event text comes from a remote run that may have read hostile content. Nothing here executes it.
@@ -29,6 +30,7 @@ pub mod endcard;
 pub mod cli;
 pub mod credentials;
 pub mod events;
+pub mod platform;
 pub mod policy;
 
 pub type Result<T> = std::result::Result<T, String>;

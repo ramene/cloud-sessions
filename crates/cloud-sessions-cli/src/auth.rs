@@ -114,6 +114,24 @@ pub fn auth(home: &Path, args: &[String], input: &mut dyn BufRead, interactive: 
             let readable = credentials::claude_login_token(cfg!(target_os = "macos"), Path::new("/usr/bin/security"), &claude_creds_file(), now_ms());
             Ok(json!({"ok": true, "claude_login_allowed": true, "readable_now": readable.is_ok(), "note": readable.err()}))
         }
+        "set-api-key-file" => {
+            if !interactive { return Err("Setting the API key file needs you at a terminal: run `cloud-sessions auth set-api-key-file <path>` yourself and answer the question. It cannot be set by a script, a flag or a tool call.".into()); }
+            let given = args.get(1).filter(|p| !p.starts_with("--")).ok_or("Give the path of the file that holds the API key: cloud-sessions auth set-api-key-file <path> (the file must be yours, mode 600).")?;
+            let path = std::env::current_dir().map(|d| d.join(given)).unwrap_or_else(|_| PathBuf::from(given));
+            credentials::api_key_file(&path)?;
+            write!(prompt, "This lets cloud-sessions read the Claude Platform API key in\n{}\neach time it reads or changes an API session (ids that begin with sesn_). The key is sent only in the x-api-key\nheader to https://api.anthropic.com; it is never printed, copied or stored elsewhere. Changing a limit, sending\nor launching still asks you each time.\nUndo with: cloud-sessions auth clear-api-key-file\nType yes to allow: ", path.display()).and_then(|_| prompt.flush()).map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            input.read_line(&mut answer).map_err(|e| e.to_string())?;
+            if answer.trim() != "yes" { return Ok(json!({"ok": false, "error": "Not set (you did not type yes)."})); }
+            crate::config::set(home, "api_key_file", json!(path))?;
+            Ok(json!({"ok": true, "api_key_file": path, "note": "The key is never shown. It is read from that file at each use."}))
+        }
+        "clear-api-key-file" => { crate::config::set(home, "api_key_file", Value::Null)?; Ok(json!({"ok": true, "api_key_file": null})) }
+        "api-key-status" => {
+            let file = crate::config::api_key_file(home);
+            let problem = file.as_ref().map(|f| credentials::api_key_file(f).err()).unwrap_or_else(|| Some(crate::platform::OFF.to_string()));
+            Ok(json!({"ok": true, "api_key_file": file, "usable": problem.is_none(), "problem": problem, "note": "The key is never shown."}))
+        }
         "revoke-claude-login" => { let _ = std::fs::remove_file(consent_path(home)); Ok(json!({"ok": true, "claude_login_allowed": false})) }
         _ => Err("Use `auth set [--file]` (token on stdin), `clear`, `status`, `use-claude-login` or `revoke-claude-login`.".into()),
     }

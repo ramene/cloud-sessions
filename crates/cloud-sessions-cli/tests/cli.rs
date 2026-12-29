@@ -119,7 +119,7 @@ fn the_mcp_server_lists_and_calls_the_same_tools() {
     let replies: Vec<Value> = String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(replies.len(), 4, "notifications get no reply");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines"]);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert!(replies[2]["result"]["content"][0]["text"].as_str().unwrap().contains("untrusted"));
     assert_eq!(replies[3]["result"]["isError"], true);

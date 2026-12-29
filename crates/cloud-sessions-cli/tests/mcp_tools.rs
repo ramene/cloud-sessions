@@ -4,7 +4,7 @@
 use cloud_sessions_cli::{mcp, Ctx};
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 7] = ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines"];
+const TOOLS: [&str; 8] = ["cloud_start", "cloud_send", "cloud_events", "cloud_track", "cloud_untrack", "cloud_list", "cloud_routines", "cloud_report"];
 
 fn ctx() -> Ctx {
     let home = std::env::temp_dir().join(format!("cs-mcp-tools-{}", std::process::id()));
@@ -40,7 +40,7 @@ fn refuses(name: &str, arguments: Value, needle: &str) {
 }
 
 #[test]
-fn lists_exactly_the_seven_tools() {
+fn lists_exactly_the_default_tools() {
     let names: Vec<String> = listed().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(names, TOOLS);
 }
@@ -87,4 +87,10 @@ fn cloud_list() {
 #[test]
 fn cloud_routines() {
     assert_eq!(hints("cloud_routines"), (true, false, true, true));
+}
+
+#[test]
+fn cloud_report() {
+    assert_eq!(hints("cloud_report"), (true, false, true, true));
+    refuses("cloud_report", json!({}), "session is required");
 }

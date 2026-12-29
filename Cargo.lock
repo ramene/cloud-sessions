@@ -83,6 +83,7 @@ name = "cloud-sessions-core"
 version = "0.2.5"
 dependencies = [
  "chrono",
+ "libc",
  "portable-pty",
  "serde",
  "serde_json",

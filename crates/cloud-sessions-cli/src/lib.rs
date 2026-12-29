@@ -27,7 +27,9 @@ use std::time::Duration;
 
 pub mod auth;
 pub mod collect;
+pub mod config;
 pub mod mcp;
+pub mod platform;
 pub mod state;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -107,6 +109,20 @@ impl Args {
 /// The commands, by name. `watch` is separate (it streams).
 pub fn run(ctx: &Ctx, command: &str, args: &[String], stdin: &mut dyn Read) -> Result<Value> {
     let args = parse_args(args)?;
+    // The id decides the road: `sesn_…` (or a platform.claude.com link) goes to the Claude Platform API.
+    if let Some(id) = args.positional.first().filter(|p| cloud_sessions_core::platform::is_platform_id(p)) {
+        match command {
+            "events" | "report" | "send" | "limit" => {}
+            "cast" | "collect" | "track" | "untrack" | "mark" | "stop" => return Err(format!("{command} works only for claude.ai/code sessions. For an API session (sesn_…) use events, report, watch, send or limit.")),
+            _ => {}
+        }
+        let id = cloud_sessions_core::platform::parse_platform_id(id)?;
+        match command {
+            "events" => return platform::events(ctx, &args, &id),
+            "report" => return platform::report(ctx, &id),
+            _ => {}
+        }
+    }
     match command {
         "start" => start(ctx, &args, stdin),
         "send" => send(ctx, &args, stdin),
@@ -121,6 +137,7 @@ pub fn run(ctx: &Ctx, command: &str, args: &[String], stdin: &mut dyn Read) -> R
         "untrack" => untrack(ctx, &args),
         "stop" => stop(&args),
         "mark" => mark(ctx, &args),
+        "report" => report(ctx, &args),
         other => Err(format!("Unknown command {other}. Use start, send, events, cast, endcard, collect, watch, list, routines, track, untrack, stop, mark, allow, auth or mcp.")),
     }
 }
@@ -179,6 +196,24 @@ mod rc_stop_tests {
         assert_eq!(rc_worker_pids(PS, "session_01ExampleEEEEEEEEEEEEEEE"), vec![65579]);
         assert!(rc_worker_pids(PS, "session_01NOPE").is_empty());
     }
+}
+
+/// `report <session>` on the claude.ai/code road: the last assistant message, the result (status, turns, time,
+/// cost) and the verdict line. Untrusted text.
+fn report(ctx: &Ctx, args: &Args) -> Result<Value> {
+    let id = id_arg(args)?;
+    let raw = ctx.client()?.events_raw(&id)?;
+    let parsed = cloud_sessions_core::events::parse_events(&raw);
+    let last = parsed.iter().rev().find(|e| e.kind == "assistant").map(|e| e.text.clone());
+    let result = collect::parse_result(&cloud_sessions_core::events::event_list(&raw));
+    let verdict = result.as_ref().and_then(|r| collect::verdict_line(&r.text)).or_else(|| last.as_deref().and_then(collect::verdict_line));
+    Ok(json!({"ok": true, "session_id": id, "kind": "code", "status": result.as_ref().map_or("running", |r| r.status.as_str()),
+              "stop_reason": result.as_ref().map(|r| r.status.clone()), "verdict": verdict, "last_message": last,
+              "result": result.as_ref().map(|r| cloud_sessions_core::events::clean(&r.text, 20_000)),
+              "note": if last.is_none() { json!("The session has no assistant message yet.") } else { Value::Null },
+              "cost_usd": result.as_ref().and_then(|r| r.cost), "turns": result.as_ref().and_then(|r| r.turns),
+              "seconds": result.as_ref().and_then(|r| r.duration_ms).map(|ms| (ms / 1000.0).round()), "finished": result.is_some(),
+              "url": policy::session_url(&id), "untrusted": UNTRUSTED}))
 }
 
 fn id_arg(args: &Args) -> Result<String> {
@@ -444,6 +479,26 @@ pub fn merge_sessions(tracked: &Value, account: Option<&Value>) -> Vec<Value> {
 /// `--tracked` (or no login) shows only the sessions tracked here. `--unofficial` forces the account view with any
 /// token source and also returns the raw API body as `remote`. Every state carries a `hint` (null when none is needed).
 fn list(ctx: &Ctx, args: &Args) -> Result<Value> {
+    let mut out = list_code(ctx, args)?;
+    if args.switch("tracked") || !platform::enabled(ctx) {
+        return Ok(out);
+    }
+    // Both kinds in one list: the API sessions follow the claude.ai/code ones. Their failure never fails the list.
+    match platform::list_rows(ctx) {
+        Ok((rows, more)) => {
+            if !rows.is_empty() && out["hint"] == HINT_NO_TRACKED { out["hint"] = Value::Null; }
+            if let Some(list) = out["sessions"].as_array_mut() { list.extend(rows); }
+            out["api_truncated"] = if more { json!("Only the newest 200 API sessions are shown.") } else { Value::Null };
+            out["api_error"] = Value::Null;
+        }
+        Err(e) => out["api_error"] = json!(e),
+    }
+    out["untrusted"] = json!(UNTRUSTED);
+    Ok(out)
+}
+
+/// The claude.ai/code part of `list` (unchanged since 0.2.5).
+fn list_code(ctx: &Ctx, args: &Args) -> Result<Value> {
     let st = state::load(&ctx.home);
     let tracked = st.sessions_json();
     let tracked_view = |hint: Option<&str>, fallback: Option<String>| {
@@ -506,9 +561,16 @@ pub fn list_text(v: &Value) -> String {
     for key in ["fallback", "partial", "truncated"] {
         if let Some(f) = v[key].as_str() { out.push_str(&format!("! {f}\n")); }
     }
-    out.push_str(&format!("{} ({}):\n", if view == "account" { "Cloud sessions of your account" } else { "Cloud sessions tracked on this computer" }, sessions.len()));
+    if let Some(e) = v["api_error"].as_str() { out.push_str(&format!("! API sessions could not be read: {e}\n")); }
+    let api = sessions.iter().filter(|s| s["kind"] == "api").count();
+    if api > 0 {
+        out.push_str(&format!("Cloud sessions ({}: {} claude.ai/code, {api} Claude Platform API):\n", sessions.len(), sessions.len() - api));
+    } else {
+        out.push_str(&format!("{} ({}):\n", if view == "account" { "Cloud sessions of your account" } else { "Cloud sessions tracked on this computer" }, sessions.len()));
+    }
     for s in &sessions {
-        out.push_str(&format!("  {}  [{}]  {}  {}\n    {}\n", line(&s["label"]), line(&s["state"]), line(&s["repo"]), line(&s["last_activity"]), line(&s["url"])));
+        let third = if s["kind"] == "api" { line(&s["cost"]) } else { line(&s["repo"]) };
+        out.push_str(&format!("  {}  [{}]  {}  {}\n    {}\n", line(&s["label"]), line(&s["state"]), third, line(&s["last_activity"]), line(&s["url"])));
     }
     if view == "account" {
         let routines = v["routines"].as_array().cloned().unwrap_or_default();
@@ -580,6 +642,9 @@ fn routines(ctx: &Ctx, args: &Args) -> Result<Value> {
 /// `--stream` tries the unofficial event stream first and falls back to polling on any error.
 pub fn watch(ctx: &Ctx, args: &[String], emit: &mut dyn FnMut(Value)) -> Result<Value> {
     let args = parse_args(args)?;
+    if let Some(id) = args.positional.first().filter(|p| cloud_sessions_core::platform::is_platform_id(p)) {
+        return platform::watch(ctx, &args, &cloud_sessions_core::platform::parse_platform_id(id)?, emit);
+    }
     let id = id_arg(&args)?;
     let client = ctx.client()?;
     let (interval, max) = (args.number("interval", 5)?.clamp(1, 300), args.number("max-seconds", 600)?.min(6 * 3600));

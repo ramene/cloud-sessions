@@ -68,11 +68,54 @@ pub fn claude_login_token(use_keychain: bool, security_bin: &Path, file: &Path, 
     Ok(token)
 }
 
+/// The API key from the file the person named with `auth set-api-key-file`. The file must be a regular file that
+/// belongs to the user running this program, with mode 600 or 400; else it is refused with how to mend it. The key
+/// is never in an error text.
+pub fn api_key_file(path: &Path) -> Result<String> {
+    let shown = path.display();
+    let meta = std::fs::symlink_metadata(path).map_err(|_| format!("The API key file {shown} could not be read. Set it again with `cloud-sessions auth set-api-key-file <path>`."))?;
+    if !meta.is_file() || meta.len() > 8192 {
+        return Err(format!("The API key file {shown} is not a small regular file (a link is not accepted either)."));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        if meta.uid() != me {
+            return Err(format!("The API key file {shown} must belong to you: run `chown $(id -u) {shown}`."));
+        }
+        let mode = meta.mode() & 0o777;
+        if mode != 0o600 && mode != 0o400 {
+            return Err(format!("The API key file {shown} has mode {mode:o}; it must be 600 (or 400): run `chmod 600 {shown}`."));
+        }
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| format!("The API key file {shown} could not be read."))?;
+    let key = text.trim();
+    if plausible(key) { Ok(key.to_string()) } else { Err(format!("The API key file {shown} does not hold one key.")) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli::tests::{fake_claude, scratch};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn api_key_files_must_be_mine_with_mode_600_or_400() {
+        let dir = scratch("apikey");
+        let path = dir.join("key");
+        let key = format!("{}-{}", "sk-ant-api03", std::process::id());
+        std::fs::write(&path, format!("{key}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = api_key_file(&path).unwrap_err();
+        assert!(err.contains("chmod 600") && !err.contains(&key), "{err}");
+        for mode in [0o600, 0o400] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(api_key_file(&path).unwrap(), key);
+        }
+        assert!(api_key_file(&dir.join("missing")).is_err());
+    }
 
     #[test]
     fn token_files_must_be_private() {
