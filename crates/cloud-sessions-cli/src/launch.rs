@@ -94,7 +94,7 @@ fn gh(prefix: &[String], args: &[&str], hide: &[&str]) -> Result<approve::Ran> {
 fn first_line(text: &str, hide: &[&str]) -> String {
     events::one_line(
         &platform::redact(
-            text.lines().find(|l| !l.trim().is_empty()).unwrap_or(""),
+            own_lines(text).lines().find(|l| !l.trim().is_empty()).unwrap_or(""),
             hide,
         ),
         200,
@@ -313,12 +313,17 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         let src_text = src.to_string_lossy().to_string();
         let url = format!("https://github.com/{repo}.git");
         let refspec = format!("{commit}:refs/heads/main");
+        let keep_https = format!("url.{url}.insteadOf={url}");
         let ran = gh(
             &prefix,
             &[
                 "git",
                 "-c",
                 "http.postBuffer=157286400",
+                // A person's git config may turn https://github.com/ into ssh, which signs in as another account. The
+                // longest match wins, so this rule keeps exactly this address as it is, for this one command.
+                "-c",
+                &keep_https,
                 "-C",
                 &src_text,
                 "push",
@@ -464,4 +469,28 @@ pub fn launch(ctx: &Ctx, args: &Args) -> Result<Value> {
         json!({"ok": true, "lane": lane, "session_id": session, "url": url, "repo": repo, "commit": commit, "limit": platform::dollars(cents),
               "note": format!("Follow it with: cloud-sessions watch {session}  (or report {session})")}),
     )
+}
+
+#[cfg(test)]
+mod address_tests {
+    /// The owner's Mac turned https://github.com/ into ssh, which signs in as another account (2026-12-28).
+    #[test]
+    fn the_address_stays_https_whatever_the_persons_git_config_says() {
+        let dir = std::env::temp_dir().join(format!("cloud-sessions-address-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("gitconfig");
+        std::fs::write(&config, "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n").unwrap();
+        let url = "https://github.com/someone/something.git";
+        let seen = |rule: bool| {
+            let mut git = std::process::Command::new("git");
+            git.env("GIT_CONFIG_GLOBAL", &config).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(&dir);
+            if rule {
+                git.arg("-c").arg(format!("url.{url}.insteadOf={url}"));
+            }
+            let out = git.args(["ls-remote", "--get-url", url]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(seen(false), "git@github.com:someone/something.git", "the fault as it was");
+        assert_eq!(seen(true), url, "mended");
+    }
 }
