@@ -78,15 +78,11 @@ pub fn cents(money: &Value) -> Option<u64> {
 }
 /// Milliseconds since the epoch from an RFC 3339 time.
 pub fn time_ms(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text.trim())
-        .ok()
-        .map(|t| t.timestamp_millis())
+    events::rfc3339_ms(text)
 }
 /// `YYYY-MM` (UTC) of a unix time.
 pub fn month_of(unix_secs: u64) -> String {
-    chrono::DateTime::from_timestamp(unix_secs as i64, 0)
-        .map(|t| t.format("%Y-%m").to_string())
-        .unwrap_or_default()
+    events::month_of(unix_secs)
 }
 /// `1234` → `$12.34`.
 pub fn dollars(cents: u64) -> String {

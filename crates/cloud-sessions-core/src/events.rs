@@ -21,6 +21,57 @@ pub struct Event {
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100000001b3))
 }
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian; H. Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+/// `YYYY-MM` (UTC) of a unix time in seconds.
+pub fn month_of(unix_secs: u64) -> String {
+    let z = (unix_secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}")
+}
+/// An RFC 3339 time (`2026-11-05T10:00:00Z`, `…T10:00:00.123+02:00`) as milliseconds since the epoch; standard
+/// library only. None for anything else.
+pub fn rfc3339_ms(text: &str) -> Option<i64> {
+    let t = text.trim();
+    let b = t.as_bytes();
+    let num = |from: usize, to: usize| -> Option<i64> { let s = t.get(from..to)?; if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) { s.parse().ok() } else { None } };
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' { return None; }
+    let (y, mo, d, h, mi, s) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&mo) || d < 1 || d > month_days[(mo - 1) as usize] || h > 23 || mi > 59 || s > 60 { return None; }
+    let mut i = 19;
+    let mut ms = 0;
+    if b.get(i) == Some(&b'.') {
+        let start = i + 1;
+        i = start;
+        while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+        if i == start { return None; }
+        ms = format!("{:0<3}", &t[start..(start + 3).min(i)]).parse::<i64>().ok()?;
+    }
+    let offset = match *b.get(i)? {
+        b'Z' | b'z' if i + 1 == b.len() => 0,
+        sign @ (b'+' | b'-') if i + 6 == b.len() && b[i + 3] == b':' => {
+            let o = num(i + 1, i + 3)? * 3600 + num(i + 4, i + 6)? * 60;
+            if sign == b'-' { -o } else { o }
+        }
+        _ => return None,
+    };
+    Some((days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s - offset) * 1000 + ms)
+}
+
 pub fn clean(text: &str, limit: usize) -> String {
     let text: String = text.chars().filter(|c| !(c.is_control() && *c != '\n' && *c != '\t') && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
     if text.len() > limit { text.chars().take(limit / 4).collect::<String>() + "\n…" } else { text }
@@ -114,7 +165,7 @@ pub fn parse_event(envelope: &Value) -> Option<Event> {
     };
     let text = clean(text.trim(), EVENT_TEXT);
     if text.is_empty() { return None; }
-    let at = [&envelope["created_at"], &event["timestamp"], &event["created_at"], &event["ts"]].into_iter().find_map(|t| t.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp_millis());
+    let at = [&envelope["created_at"], &event["timestamp"], &event["created_at"], &event["ts"]].into_iter().find_map(|t| t.as_str()).and_then(rfc3339_ms);
     Some(Event { id, kind: clean(kind, 40), user: kind == "user", text, at })
 }
 
@@ -130,6 +181,20 @@ pub fn finished(body: &Value) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn rfc3339_and_months_without_chrono() {
+        assert_eq!(super::rfc3339_ms("2026-11-05T10:00:00Z"), Some(1_793_872_800_000));
+        assert_eq!(super::rfc3339_ms("2026-01-01T10:23:19.652185Z"), super::rfc3339_ms("2026-01-01T10:23:19Z").map(|v| v + 652));
+        assert_eq!(super::rfc3339_ms("2026-11-05T12:00:00+02:00"), Some(1_793_872_800_000));
+        assert_eq!(super::rfc3339_ms("1970-01-01T00:00:00.5Z"), Some(500));
+        assert_eq!(super::rfc3339_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
+        for bad in ["", "2026-13-01T00:00:00Z", "2025-02-29T00:00:00Z", "2026-11-05T10:00:00", "2026-11-05 10:00", "x026-11-05T10:00:00Z"] {
+            assert_eq!(super::rfc3339_ms(bad), None, "{bad}");
+        }
+        assert_eq!(super::month_of(1_793_872_800), "2026-11");
+        assert_eq!(super::month_of(0), "1970-01");
+        assert_eq!(super::month_of(1_709_164_800), "2024-02");
+    }
     use super::*;
     use serde_json::json;
 
