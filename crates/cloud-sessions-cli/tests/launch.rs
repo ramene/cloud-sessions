@@ -296,3 +296,68 @@ fn without_an_approve_command_and_without_a_terminal_it_is_refused() {
     assert!(code != 0 && out.contains("no terminal"), "{out}");
     assert_eq!(w.posts(), 0);
 }
+
+#[test]
+fn limit_refuses_below_used_and_above_the_ceiling_and_each_change_is_approved_once() {
+    let w = world("limit");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "12"]);
+    assert!(code != 0 && out.contains("must be above what the session has used ($12.00)"), "{out}");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "50.01"]);
+    assert!(code != 0 && out.contains("above the ceiling of $50.00"), "{out}");
+    let (code, out) = w.program(&["limit", "session_01Code1234", "20"]);
+    assert!(code != 0 && out.contains("only for Claude Platform API sessions"), "{out}");
+    assert_eq!((w.count("approver-calls"), w.posts()), (0, 0), "refused before the person is asked");
+    w.mode("no");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+    assert!(code != 0 && out.contains("did not approve"), "{out}");
+    assert_eq!(w.posts(), 0);
+    w.mode("once");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+    assert_eq!(code, 0, "{out}");
+    let input = std::fs::read_to_string(w.dir.join("approver-input")).unwrap();
+    assert!(input.contains("New total limit: $30.00") && input.contains("Used so far: $12.00"), "{input}");
+    let (code, out) = w.program(&["limit", "sesn_01Done", "30"]);
+    assert!(code != 0 && out.contains("did not approve"), "one approval is good for one change: {out}");
+    assert_eq!(w.fake.lock().unwrap().budgets, ["3000"]);
+    let posted: Vec<String> = w.seen.lock().unwrap().iter().filter(|r| r.method == "POST").map(|r| r.body.clone()).collect();
+    assert_eq!(posted, [r#"{"budget":{"max_list_cost":{"amount":"3000","currency":"USD"},"type":"limit"}}"#]);
+    w.mode("yes");
+    let (code, out) = w.program(&["send", "sesn_01Done", "--message", "Please also update the docs"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(w.fake.lock().unwrap().messages, ["Please also update the docs"]);
+    w.no_secret_anywhere();
+}
+
+#[test]
+fn spending_tools_are_not_offered_over_mcp_unless_the_config_says_so() {
+    use cloud_sessions_cli::{mcp, Ctx};
+    let w = world("mcp");
+    let ctx = Ctx { home: w.home.clone(), claude: None, api: Some(w.base.clone()), token: Box::new(|| Err("none".into())), now: || 1_800_000_000, repos: vec![], daily_cap: 5 };
+    let names = |c: &Ctx| -> Vec<String> {
+        mcp::handle(c, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap()["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    };
+    let call = |c: &Ctx, name: &str, args: Value| mcp::handle(c, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}})).unwrap()["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!names(&ctx).contains(&"cloud_limit".to_string()));
+    assert!(call(&ctx, "cloud_send", json!({"session": "sesn_01Done", "message": "hi"})).contains("mcp_spending_tools"));
+    assert!(call(&ctx, "cloud_limit", json!({"session": "sesn_01Done", "dollars": "30"})).contains("Unknown tool"));
+    let launch = mcp::handle(&ctx, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap()["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "cloud_launch").unwrap().clone();
+    assert!(launch["description"].as_str().unwrap().contains("takes no yes"));
+    assert!(launch["inputSchema"]["properties"].as_object().unwrap().keys().all(|k| !k.contains("approv") && !k.contains("yes")));
+    assert_eq!(w.posts(), 0);
+    merge_config(&w.home, json!({"mcp_spending_tools": true}));
+    assert!(names(&ctx).contains(&"cloud_limit".to_string()));
+}
+
+#[test]
+fn a_launched_session_is_remembered_for_list() {
+    let w = world("remember");
+    let signed = w.signed.clone();
+    let (code, out) = w.launch("lane-m", &signed, "10");
+    assert_eq!(code, 0, "{out}");
+    let (_, out) = w.program(&["list", "--tracked", "--json"]);
+    assert!(out.contains("sesn_01Launch1") && out.contains("lane-m"), "{out}");
+    let (_, out) = w.program(&["list", "--json"]);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    let row = v["sessions"].as_array().unwrap().iter().find(|r| r["session_id"] == "sesn_01Launch1").unwrap().clone();
+    assert_eq!((row["kind"].as_str(), row["tracked"].as_bool()), (Some("api"), Some(true)));
+}

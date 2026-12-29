@@ -486,19 +486,36 @@ pub fn merge_sessions(tracked: &Value, account: Option<&Value>) -> Vec<Value> {
 /// token source and also returns the raw API body as `remote`. Every state carries a `hint` (null when none is needed).
 fn list(ctx: &Ctx, args: &Args) -> Result<Value> {
     let mut out = list_code(ctx, args)?;
+    // API sessions this computer launched (no request needed to know them).
+    let st = state::load(&ctx.home);
+    let launched: Vec<(String, Value)> = st.get("api_sessions").as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    let remembered = |id: &str, v: &Value| json!({"session_id": id, "title": v["lane"], "label": v["lane"], "state": null, "repo": v["repo"], "last_activity": v["started_at"],
+                                                   "url": v["url"], "tracked": true, "in_account": false, "kind": "api", "cost_used": null, "cost_limit": null, "cost": null});
+    let local_rows = || launched.iter().map(|(id, v)| remembered(id, v)).collect::<Vec<_>>();
     if args.switch("tracked") || !platform::enabled(ctx) {
+        if !launched.is_empty() {
+            if let Some(list) = out["sessions"].as_array_mut() { list.extend(local_rows()); }
+            if out["hint"] == HINT_NO_TRACKED { out["hint"] = Value::Null; }
+        }
         return Ok(out);
     }
     // Both kinds in one list: the API sessions follow the claude.ai/code ones. Their failure never fails the list.
-    match platform::list_rows(ctx) {
-        Ok((rows, more)) => {
-            if !rows.is_empty() && out["hint"] == HINT_NO_TRACKED { out["hint"] = Value::Null; }
-            if let Some(list) = out["sessions"].as_array_mut() { list.extend(rows); }
+    let rows = match platform::list_rows(ctx) {
+        Ok((mut rows, more)) => {
+            for row in rows.iter_mut() {
+                if launched.iter().any(|(id, _)| row["session_id"] == id.as_str()) { row["tracked"] = json!(true); }
+            }
             out["api_truncated"] = if more { json!("Only the newest 200 API sessions are shown.") } else { Value::Null };
             out["api_error"] = Value::Null;
+            rows
         }
-        Err(e) => out["api_error"] = json!(e),
-    }
+        Err(e) => {
+            out["api_error"] = json!(e);
+            local_rows()
+        }
+    };
+    if !rows.is_empty() && out["hint"] == HINT_NO_TRACKED { out["hint"] = Value::Null; }
+    if let Some(list) = out["sessions"].as_array_mut() { list.extend(rows); }
     out["untrusted"] = json!(UNTRUSTED);
     Ok(out)
 }
