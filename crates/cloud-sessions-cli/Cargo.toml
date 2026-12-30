@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 cloud-sessions-core = { path = "../cloud-sessions-core", version = "0.2.6" }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 # The integration tests (and the program they run) talk to a loopback fake server through this feature only.
